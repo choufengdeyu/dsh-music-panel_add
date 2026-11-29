@@ -1,9 +1,46 @@
 import { capabilities } from '../../services/core/contract.js'
 import { MusicError } from '../../services/core/errors.js'
 
+const NETEASE = 'https://music.163.com'
+
 export const ONLINE_FREE_ID = 'onlineFree'
 
-const NETEASE = 'https://music.163.com'
+const HOT_SEARCH_LIMIT = 10
+const HOT_SEARCH_WORD_LIMIT = 40
+
+// AlgerMusicPlayer's search landing page shows a public hot-word list. Probe on
+// 2026-11-29: /api/search/hot?type=1 is the only anonymous JSON form that works;
+// /search/hot and /api/search/hot/detail are HTML/404. Keep it read-only: no
+// cookies, no redirects, short timeout, and only the word text is consumed.
+export async function hotSearchWords({ fetchFn = (...args) => globalThis.fetch(...args) } = {}) {
+  const url = new URL('https://music.163.com/api/search/hot')
+  url.searchParams.set('type', '1')
+  const response = await fetchFn(url.href, {
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(5000),
+    credentials: 'omit',
+    redirect: 'error',
+  })
+  if (!response.ok) {
+    if (response.body !== null) void response.body.cancel().catch(() => {})
+    throw new MusicError('Online Free: hot search returned HTTP ' + response.status, { status: response.status })
+  }
+  const body = await response.json()
+  if (body?.code !== 200 || !Array.isArray(body.result?.hots)) {
+    throw new MusicError('Online Free: invalid hot search response', { code: 'invalid-response' })
+  }
+  const words = []
+  const seen = new Set()
+  for (const row of body.result.hots) {
+    const word = String(row?.first ?? '').trim().slice(0, HOT_SEARCH_WORD_LIMIT)
+    if (word === '' || seen.has(word)) continue
+    seen.add(word)
+    words.push({ word })
+    if (words.length === HOT_SEARCH_LIMIT) break
+  }
+  return words
+}
+
 const GD_API = 'https://music-api.gdstudio.xyz/api.php'
 // AlgerMusicPlayer @ fa56d0a1a22408e3ac635f451f3c0bea71171a1e: src/renderer/api/gdmusic.ts
 const GD_SOURCES = ['joox', 'tidal', 'netease']

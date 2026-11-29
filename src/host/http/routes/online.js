@@ -18,7 +18,7 @@ import { isAllowedCoverUrl } from '../url-safety.js'
 import { readTrackMeta } from '../../services/media/meta.js'
 import { createCacheWriter } from '../../services/media/cache-writer.js'
 import { omni } from '../../providers/sources/index.js'
-import { isAllowedOnlineFreeAudioUrl, isOnlineFreeAudioType, ONLINE_FREE_ID, sniffOnlineFreeAudio } from '../../providers/sources/online-free.js'
+import { hotSearchWords, isAllowedOnlineFreeAudioUrl, isOnlineFreeAudioType, ONLINE_FREE_ID, sniffOnlineFreeAudio } from '../../providers/sources/online-free.js'
 import { MusicError } from '../../services/core/errors.js'
 import { resolveLegacyStream } from '../../providers/index.js'
 import * as ND from '../../providers/navidrome.js'
@@ -611,6 +611,16 @@ export function createOnlineRoutes(deps) {
 
   return async function handle(req, res, ctx) {
     const { url, pathname, method, params } = ctx
+
+    // Anonymous search landing suggestions. Public read-only word list; no
+    // cookies, selected source, or provider capability is involved.
+    if (pathname === '/online/hot-search' && method === 'GET') {
+      try {
+        return sendJson(res, 200, { ok: true, words: await hotSearchWords() })
+      } catch (error) {
+        return fail(res, 502, 'HOT_SEARCH_FAILED', error instanceof Error ? error.message : '热搜获取失败')
+      }
+    }
 
       if (pathname === '/online/search' && method === 'GET') {
         const provider = (params.get('provider') || '').trim()

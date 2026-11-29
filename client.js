@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
   factory: function (require) {
     'use strict'
     var APP_VERSION = "0.49.0"
-    var CLIENT_BUILD = "bc2e68bace2e"
+    var CLIENT_BUILD = "c052fff50bfc"
 
     // ── src/client/app/runtime.js
     /**
@@ -9287,6 +9287,11 @@ window.__ModuleLoader__.load({
         'p3.fmEmpty': '私人 FM 暂时没有歌曲',
         'p3.discoverEmpty': '暂无推荐',
         'p3.discoverEmptyHint': '当前平台没有可展示的每日推荐或推荐歌单。',
+        'p3.dailySongs': '每日歌曲',
+        'p3.newSongs': '新歌速递',
+        'p3.newAlbums': '新碟上架',
+        'p3.hotPlaylists': '热门歌单',
+        'p3.moreSections': '更多推荐',
         'p3.cloudEmpty': '云盘为空',
         'p3.cloudEmptyHint': '登录后，音乐云盘里的歌曲会显示在这里。',
         'p3.cloudEmptyHintSignedIn': '这个账号的云盘里还没有歌曲，在平台客户端上传后就会出现在这里。',
@@ -9365,6 +9370,10 @@ window.__ModuleLoader__.load({
         'p3.kindAlbum': '专辑',
         'p3.kindPlaylist': '歌单',
         'p3.searchEmptyHint': '输入关键词开始搜索；在线来源会搜索平台曲库。',
+        'p3.hotSearch': '热搜榜',
+        'p3.hotSearchHint': '热搜词来自公开榜单，不会读取账号登录态。',
+        'p3.hotSearchEmpty': '热搜暂不可用',
+        'p3.searchHistoryEmpty': '还没有搜索历史，输入关键词后按回车即可。',
         'p3.searchNoResult': '没有找到结果',
         'p3.searchNoResultHint': '换一个关键词试试。',
         'p3.searchPlaceholder': '搜索歌曲、歌手、专辑',
@@ -10439,6 +10448,11 @@ window.__ModuleLoader__.load({
         'p3.fmEmpty': 'Personal FM has no tracks right now',
         'p3.discoverEmpty': 'Nothing to discover yet',
         'p3.discoverEmptyHint': 'This platform has no daily picks or recommended playlists to show.',
+        'p3.dailySongs': 'Daily songs',
+        'p3.newSongs': 'New songs',
+        'p3.newAlbums': 'New albums',
+        'p3.hotPlaylists': 'Hot playlists',
+        'p3.moreSections': 'More recommendations',
         'p3.cloudEmpty': 'Cloud drive is empty',
         'p3.cloudEmptyHint': 'Songs in your music cloud drive appear here after signing in.',
         'p3.cloudEmptyHintSignedIn': 'This account has no cloud files yet — files uploaded in the platform app appear here.',
@@ -10517,6 +10531,10 @@ window.__ModuleLoader__.load({
         'p3.kindAlbum': 'Albums',
         'p3.kindPlaylist': 'Playlists',
         'p3.searchEmptyHint': 'Type a keyword to search. Online sources search their catalog.',
+        'p3.hotSearch': 'Trending searches',
+        'p3.hotSearchHint': 'Trending words come from a public chart; no account session is read.',
+        'p3.hotSearchEmpty': 'Trending searches unavailable',
+        'p3.searchHistoryEmpty': 'No history yet. Type a keyword and press Enter.',
         'p3.searchNoResult': 'No results',
         'p3.searchNoResultHint': 'Try another keyword.',
         'p3.searchPlaceholder': 'Search songs, artists, albums',
@@ -197518,6 +197536,74 @@ window.__ModuleLoader__.load({
       return bestScore > 0 ? best : null
     }
 
+    function P3SearchLanding(props) {
+      var route = props.route
+      var [hot, setHot] = useState({ phase: 'loading', words: [] })
+
+      useEffect(function () {
+        var cancelled = false
+        setHot({ phase: 'loading', words: [] })
+        getJson(API + 'online/hot-search')
+          .then(function (body) {
+            if (cancelled) return
+            var words = Array.isArray(body.words) ? body.words : []
+            setHot({ phase: 'ready', words: words })
+          })
+          .catch(function () { if (!cancelled) setHot({ phase: 'error', words: [] }) })
+        return function () { cancelled = true }
+      }, [])
+
+      function searchWord(word) {
+        var text = String(word || '').trim()
+        if (text !== '') p3SetSearchQuery(text)
+      }
+
+      function clearHistory() {
+        setPrefs({ searchHistory: [] })
+      }
+
+      function goBack() {
+        if (p3CanGoBack()) p3GoBack()
+        else p3SelectBrowseTab(p3DefaultPage(route.source))
+      }
+
+      var history = Array.isArray(props.prefs.searchHistory) ? props.prefs.searchHistory : []
+      var chipRow = function (words, emptyText) {
+        if (words.length === 0) return h('p', { className: 'mpv3-contact-hint' }, emptyText)
+        return h('div', { className: 'mpv3-hrow' }, words.map(function (word, index) {
+          return h('button', {
+            key: index + ':' + word,
+            type: 'button',
+            className: 'mpv3-chip',
+            onClick: function () { searchWord(word) },
+          }, word)
+        }))
+      }
+      var historySection = h('div', { className: 'mpv3-section' },
+        h('div', { className: 'mpv3-section-head' },
+          h('strong', null, t('p3.searchHistory')),
+          history.length > 0 ? h(Button, { variant: 'ghost', onClick: clearHistory }, t('p3.clearSearchHistory')) : null,
+        ),
+        chipRow(history, t('p3.searchHistoryEmpty')),
+      )
+      var hotSection = h('div', { className: 'mpv3-section' },
+        h('div', { className: 'mpv3-section-head' },
+          h('strong', null, t('p3.hotSearch')),
+          h('span', null, t('p3.hotSearchHint')),
+        ),
+        hot.phase === 'loading' ? h(P3Skeleton, { count: 4 }) : null,
+        hot.phase === 'error' ? h('p', { className: 'mpv3-contact-hint' }, t('p3.hotSearchEmpty')) : null,
+        hot.phase === 'ready' ? chipRow(hot.words.map(function (item) { return item.word }), t('p3.hotSearchEmpty')) : null,
+      )
+      return h(P3GridPage, { route: route, library: props.library, online: props.online, prefs: props.prefs },
+        h('div', { className: 'mpv3-more' },
+          h(Button, { variant: 'primary', icon: 'back', onClick: goBack }, t('page.back')),
+        ),
+        historySection,
+        hotSection,
+      )
+    }
+
     function P3SearchPage(props) {
       var route = props.route
       var query = String(route.query || '').trim()
@@ -197599,10 +197685,7 @@ window.__ModuleLoader__.load({
 
       var backAction = h(Button, { variant: 'primary', icon: 'back', onClick: goBackFromSearch }, t('page.back'))
 
-      if (query === '') {
-        return h(P3GridPage, { route: route, library: props.library, online: props.online, prefs: props.prefs },
-          h(P3Empty, { icon: 'search', title: t('p3.searchEmpty'), hint: t('p3.searchEmptyHint'), actions: backAction }))
-      }
+      if (query === '') return h(P3SearchLanding, props)
 
       if (!local && (props.online.phase === 'searching' || props.online.phase === 'idle')) {
         return h('div', { className: 'mpv3-scroll' }, h('div', { className: 'mpv3-scroll-inner is-static' },

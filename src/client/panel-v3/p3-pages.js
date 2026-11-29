@@ -1274,6 +1274,74 @@ function p3BestSearchArtist(artists, query) {
   return bestScore > 0 ? best : null
 }
 
+function P3SearchLanding(props) {
+  var route = props.route
+  var [hot, setHot] = useState({ phase: 'loading', words: [] })
+
+  useEffect(function () {
+    var cancelled = false
+    setHot({ phase: 'loading', words: [] })
+    getJson(API + 'online/hot-search')
+      .then(function (body) {
+        if (cancelled) return
+        var words = Array.isArray(body.words) ? body.words : []
+        setHot({ phase: 'ready', words: words })
+      })
+      .catch(function () { if (!cancelled) setHot({ phase: 'error', words: [] }) })
+    return function () { cancelled = true }
+  }, [])
+
+  function searchWord(word) {
+    var text = String(word || '').trim()
+    if (text !== '') p3SetSearchQuery(text)
+  }
+
+  function clearHistory() {
+    setPrefs({ searchHistory: [] })
+  }
+
+  function goBack() {
+    if (p3CanGoBack()) p3GoBack()
+    else p3SelectBrowseTab(p3DefaultPage(route.source))
+  }
+
+  var history = Array.isArray(props.prefs.searchHistory) ? props.prefs.searchHistory : []
+  var chipRow = function (words, emptyText) {
+    if (words.length === 0) return h('p', { className: 'mpv3-contact-hint' }, emptyText)
+    return h('div', { className: 'mpv3-hrow' }, words.map(function (word, index) {
+      return h('button', {
+        key: index + ':' + word,
+        type: 'button',
+        className: 'mpv3-chip',
+        onClick: function () { searchWord(word) },
+      }, word)
+    }))
+  }
+  var historySection = h('div', { className: 'mpv3-section' },
+    h('div', { className: 'mpv3-section-head' },
+      h('strong', null, t('p3.searchHistory')),
+      history.length > 0 ? h(Button, { variant: 'ghost', onClick: clearHistory }, t('p3.clearSearchHistory')) : null,
+    ),
+    chipRow(history, t('p3.searchHistoryEmpty')),
+  )
+  var hotSection = h('div', { className: 'mpv3-section' },
+    h('div', { className: 'mpv3-section-head' },
+      h('strong', null, t('p3.hotSearch')),
+      h('span', null, t('p3.hotSearchHint')),
+    ),
+    hot.phase === 'loading' ? h(P3Skeleton, { count: 4 }) : null,
+    hot.phase === 'error' ? h('p', { className: 'mpv3-contact-hint' }, t('p3.hotSearchEmpty')) : null,
+    hot.phase === 'ready' ? chipRow(hot.words.map(function (item) { return item.word }), t('p3.hotSearchEmpty')) : null,
+  )
+  return h(P3GridPage, { route: route, library: props.library, online: props.online, prefs: props.prefs },
+    h('div', { className: 'mpv3-more' },
+      h(Button, { variant: 'primary', icon: 'back', onClick: goBack }, t('page.back')),
+    ),
+    historySection,
+    hotSection,
+  )
+}
+
 function P3SearchPage(props) {
   var route = props.route
   var query = String(route.query || '').trim()
@@ -1355,10 +1423,7 @@ function P3SearchPage(props) {
 
   var backAction = h(Button, { variant: 'primary', icon: 'back', onClick: goBackFromSearch }, t('page.back'))
 
-  if (query === '') {
-    return h(P3GridPage, { route: route, library: props.library, online: props.online, prefs: props.prefs },
-      h(P3Empty, { icon: 'search', title: t('p3.searchEmpty'), hint: t('p3.searchEmptyHint'), actions: backAction }))
-  }
+  if (query === '') return h(P3SearchLanding, props)
 
   if (!local && (props.online.phase === 'searching' || props.online.phase === 'idle')) {
     return h('div', { className: 'mpv3-scroll' }, h('div', { className: 'mpv3-scroll-inner is-static' },

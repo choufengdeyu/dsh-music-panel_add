@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createOnlineRoutes } from '../../src/host/http/routes/online.js'
 import { omni, registerOnlineSources } from '../../src/host/providers/sources/index.js'
-import { createOnlineFreeSource, isAllowedOnlineFreeAudioUrl } from '../../src/host/providers/sources/online-free.js'
+import { createOnlineFreeSource, hotSearchWords, isAllowedOnlineFreeAudioUrl } from '../../src/host/providers/sources/online-free.js'
 import { fakeReq, fakeRes } from '../helpers.mjs'
 
 const id = '33894312'
@@ -263,6 +263,22 @@ test('registered Host search, lyrics, audio and account/cache routes keep a sepa
   assert.deepEqual(expectStatus(await call('/online/check-playable', 'POST', { body: { provider: anonymous, ids: [id] } }), 200).playable, {})
   assert.equal((await call(`/online/cover?provider=onlineFree&id=${id}&url=https://p1.music.126.net/custom`)).status, 404)
   routeSteps.done()
+})
+
+test('hot search reads anonymous public words and rejects malformed upstream data', async () => {
+  const words = [{ first: ' 慌啥子嘛 ' }, { first: '慌啥子嘛' }, { first: '' }, { first: 'Second' }]
+  let calls = 0
+  const fetchFn = async (url, options) => {
+    calls += 1
+    assert.equal(url, 'https://music.163.com/api/search/hot?type=1')
+    assert.deepEqual(options.headers, { Accept: 'application/json' })
+    assert.equal(options.credentials, 'omit')
+    assert.equal(options.redirect, 'error')
+    return Response.json({ code: 200, result: { hots: words } })
+  }
+  assert.deepEqual(await hotSearchWords({ fetchFn }), [{ word: '慌啥子嘛' }, { word: 'Second' }])
+  await assert.rejects(hotSearchWords({ fetchFn: async () => Response.json({ code: 404 }) }), { code: 'invalid-response' })
+  assert.equal(calls, 1)
 })
 
 test('stream route rejects unsafe resolver URLs, redirected audio and HTML/JSON after resolution', async (t) => {
