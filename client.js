@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
   factory: function (require) {
     'use strict'
     var APP_VERSION = "0.49.0"
-    var CLIENT_BUILD = "bafa586fc09f"
+    var CLIENT_BUILD = "bc2e68bace2e"
 
     // ── src/client/app/runtime.js
     /**
@@ -7055,8 +7055,9 @@ window.__ModuleLoader__.load({
         'online.loggedIn': '已登录',
         'online.providerFree': '在线免费',
         'online.noAccount': '无需登录',
-        'online.freeHint': '搜索网易云歌曲，通过 pyncmd 和 GD 音乐台尝试播放。部分歌曲可能无音源。',
-        'online.openFree': '前往搜索',
+        'online.freeHint': '浏览网易云热歌榜，或按歌名、歌手搜索。部分歌曲可能没有可用音源。',
+        'online.openFree': '浏览歌曲',
+        'online.freeChart': '网易云热歌榜',
         'online.freeRecentHint': '在顶栏输入歌名或歌手，按回车开始搜索。',
         'online.platforms': '平台',
         'online.externalOnly': '该平台暂不支持在应用内登录；请使用平台自己的播放器。',
@@ -7746,8 +7747,9 @@ window.__ModuleLoader__.load({
         'online.loggedIn': 'Signed in',
         'online.providerFree': 'Online Free',
         'online.noAccount': 'No sign-in needed',
-        'online.freeHint': 'Search NetEase songs and try playback via pyncmd and GD Music. Some songs may be unavailable.',
-        'online.openFree': 'Go to search',
+        'online.freeHint': 'Browse the NetEase hot chart, or search by song or artist. Some tracks may be unavailable.',
+        'online.openFree': 'Browse songs',
+        'online.freeChart': 'NetEase hot chart',
         'online.freeRecentHint': 'Enter a song or artist in the top bar and press Enter.',
         'online.platforms': 'Platforms',
         'online.externalOnly': 'This platform cannot sign in inside the app; use its own player.',
@@ -177172,7 +177174,7 @@ window.__ModuleLoader__.load({
       // pattern (restore the queue and position, then stay paused). The clock
       // only counts time that naturally advanced while playing, so dragging
       // the seek bar never inflates the statistics.
-      var session = { path: '', seconds: 0, pending: 0, lastTime: 0, counted: false }
+      var session = { path: '', seconds: 0, pending: 0, lastTime: 0, counted: false, previewReplacement: null }
       var lastStateSave = 0
       var restoreAttempted = false
       var pendingResumeSeconds = null
@@ -177191,6 +177193,8 @@ window.__ModuleLoader__.load({
           counted: false,
           reported: false,
           preview: false,
+          previewReplacement: null,
+          checkedFragment: false,
           // Where a preview clip starts inside the whole song (Folia's clipStartMs); 0 for a
           // whole song and for every source that does not tell.
           clipStartMs: 0,
@@ -177204,7 +177208,7 @@ window.__ModuleLoader__.load({
        */
       function reportProviderPlayback(item) {
         if (item === null || item === undefined || session.reported === true) return
-        if (session.preview === true) return
+        if (session.preview === true || session.previewReplacement !== null) return
         if (session.seconds < 30) return
         if (readPrefs().playbackReports !== true) return
         var provider = String(item.onlineProvider || '')
@@ -177235,6 +177239,7 @@ window.__ModuleLoader__.load({
       function reportPlayed(item) {
         if (item === null || item === undefined) return
         if (!item.onlineProvider || !item.onlineId) return
+        if (session.preview === true || session.previewReplacement !== null) return
         var settings = readPrefs()
         if (settings.onlineCacheEnabled !== true) return
         var limitGb = Number(settings.onlineCacheLimitGb)
@@ -177918,7 +177923,12 @@ window.__ModuleLoader__.load({
         if (state.queue.length === 0) return
         if (state.loop === 'one') {
           reportProviderPlayback(currentItem())
+          var previousSession = session
           resetSession(currentItem())
+          session.preview = previousSession.preview
+          session.clipStartMs = previousSession.clipStartMs
+          session.previewReplacement = previousSession.previewReplacement
+          session.checkedFragment = previousSession.checkedFragment
           if (audio) {
             audio.currentTime = 0
             audio.play().catch(function () {})
@@ -177967,6 +177977,15 @@ window.__ModuleLoader__.load({
           reason = ''
         }
         var failedTrack = state.queue[state.index] || null
+        if (failedTrack !== null && session.previewReplacement !== null) {
+          var originalPreview = session.previewReplacement
+          var shouldPlayPreview = captureMseFallbackIntent()
+          session.previewReplacement = null
+          pendingAutoplay = shouldPlayPreview
+          currentBlob = null
+          playOriginalPreview(failedTrack, loadToken, { promise: Promise.resolve(), resolve: function () {} }, originalPreview)
+          return
+        }
         // Folia never decodes an online song through MediaSource: it hands the address to the
         // media element, which sniffs the container itself. Keep that as the safety net when an
         // MSE append/decoder rejects a stream whose declared type was wrong (issue #28).
@@ -178514,6 +178533,9 @@ window.__ModuleLoader__.load({
             releaseObjectUrl()
             objectUrl = URL.createObjectURL(blob)
             currentBlob = blob
+            audio.addEventListener('loadedmetadata', function () {
+              if (audio !== null && currentBlob === blob) checkOnlineFragment(item, token, Number(audio.duration))
+            }, { once: true })
             loadActiveSource(objectUrl)
             applyDirectSavedStart(item, token)
             loudness.resolve()
@@ -178605,6 +178627,81 @@ window.__ModuleLoader__.load({
         patch({ playing: false })
       }
 
+      function playOriginalPreview(item, token, loudness, info) {
+        if (token !== loadToken) return
+        session.preview = true
+        session.clipStartMs = Math.max(0, Number(info.clipStartMs) || 0)
+        if (info.preview === true) showToast(t('online.previewOnly'))
+        playOnlineMse(item, token, loudness)
+      }
+
+      // Never infer a fragment from the MSE prefix or its manually assigned duration.
+      // Callers supply a browser-measured duration only after fetching all the bytes.
+      function checkOnlineFragment(item, token, mediaDuration) {
+        var catalogue = Number(item.durationSec)
+        if (token !== loadToken || session.preview || session.checkedFragment || !item.title || !item.artist || !item.album ||
+            !(mediaDuration >= 1 && mediaDuration < catalogue * 0.75 && catalogue - mediaDuration >= 8)) return
+        session.checkedFragment = true
+        session.preview = true
+        tryPreviewReplacement(item, token, { resolve: function () {} }, { observedSec: mediaDuration })
+      }
+
+      function tryPreviewReplacement(item, token, loudness, info) {
+        if (!item.title || !item.artist || !item.album || !(Number(item.durationSec) > 0)) {
+          playOriginalPreview(item, token, loudness, info)
+          return
+        }
+        var url = API + 'online/preview-replacement?' + new URLSearchParams({
+          provider: item.onlineProvider, id: item.onlineId || '',
+          title: item.title, artist: item.artist, album: item.album, durationSec: item.durationSec,
+          observedSec: info.observedSec || '',
+        }).toString()
+        var controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+        fetchAbort = controller
+        var timer = controller === null ? null : setTimeout(function () { controller.abort() }, 8500)
+        fetch(url, controller === null ? {} : { signal: controller.signal })
+          .then(function (response) { return response.status === 200 ? response.blob() : null })
+          .catch(function () { return null })
+          .then(function (blob) {
+            if (timer !== null) clearTimeout(timer)
+            if (token !== loadToken || fetchAbort !== controller) {
+              loudness.resolve()
+              return
+            }
+            fetchAbort = null
+            if (audio === null || blob === null || blob.size === 0 ||
+                (typeof audio.canPlayType === 'function' && audio.canPlayType(blob.type) === '')) {
+              if (!info.observedSec) playOriginalPreview(item, token, loudness, info)
+              return
+            }
+            if (info.observedSec) {
+              // Let the original play while checking. Switch only now that replacement bytes are ready.
+              pendingAutoplay = pendingAutoplay || state.playing || !audio.paused
+              abortCrossfade()
+              stopOnlineMse()
+              session.preview = false
+              state = Object.assign({}, state, { duration: Number(item.durationSec) || 0, currentTime: 0, buffered: 0 })
+            }
+            session.previewReplacement = info
+            prepareOnlineElement()
+            releaseObjectUrl()
+            objectUrl = URL.createObjectURL(blob)
+            currentBlob = blob
+            return loadActiveSource(objectUrl).then(function (loaded) {
+              if (token !== loadToken || session.previewReplacement !== info) { loudness.resolve(); return }
+              if (loaded === false) throw new Error('Replacement could not be loaded')
+              applyDirectSavedStart(item, token)
+              loudness.resolve()
+              if (pendingAutoplay) playAfterLoudness(token)
+            })
+          })
+          .catch(function () {
+            if (token !== loadToken || session.previewReplacement !== info) { loudness.resolve(); return }
+            session.previewReplacement = null
+            playOriginalPreview(item, token, loudness, info)
+          })
+      }
+
       function playOnlineEntry(item, token, loudness) {
         var playStream = function () {
           // Folia asks the provider for audio before it starts, and the answer says whether this
@@ -178625,10 +178722,9 @@ window.__ModuleLoader__.load({
                 onlineFailureSkipOrStop(info.case)
                 return
               }
-              if (info && info.preview === true && session.preview !== true) {
-                session.preview = true
-                session.clipStartMs = Math.max(0, Number(info.clipStartMs) || 0)
-                showToast(t('online.previewOnly'))
+              if (info && info.preview === true) {
+                tryPreviewReplacement(item, token, loudness, info)
+                return
               }
               playOnlineMse(item, token, loudness)
             }, function () {
@@ -178777,7 +178873,11 @@ window.__ModuleLoader__.load({
               if (queue.length === 0) {
                 if (done && !ended && mediaSource.readyState === 'open') {
                   ended = true
-                  try { mediaSource.endOfStream() } catch (error) {}
+                  try {
+                    mediaSource.endOfStream()
+                    var ranges = sourceBuffer && sourceBuffer.buffered
+                    if (ranges && ranges.length === 1 && ranges.start(0) < 1) checkOnlineFragment(item, token, ranges.end(0))
+                  } catch (error) {}
                 }
                 return
               }
@@ -185391,6 +185491,19 @@ window.__ModuleLoader__.load({
           className: cx('mp-segment-tabs', size === 'sm' && 'is-sm', props.className),
           role: 'tablist',
           'aria-label': props.label || '',
+          onKeyDown: function (event) {
+            if (items.length === 0 || !event.target || event.target.getAttribute('role') !== 'tab') return
+            var nextAt = activeAt
+            if (event.key === 'ArrowRight') nextAt = (activeAt + 1) % items.length
+            else if (event.key === 'ArrowLeft') nextAt = (activeAt + items.length - 1) % items.length
+            else if (event.key === 'Home') nextAt = 0
+            else if (event.key === 'End') nextAt = items.length - 1
+            else return
+            event.preventDefault()
+            var next = event.currentTarget.querySelectorAll('[role="tab"]')[nextAt]
+            if (next) next.focus()
+            if (typeof props.onChange === 'function') props.onChange(String(items[nextAt].value))
+          },
         },
         h('span', {
           className: 'mp-segment-tabs-indicator',
@@ -191747,10 +191860,10 @@ window.__ModuleLoader__.load({
               h('span', { className: 'mp-online-hint-text' }, t('online.freeHint')),
               h(Button, {
                 variant: 'primary',
-                icon: 'search',
+                icon: 'music',
                 onClick: function () {
                   p3SwitchSource('onlineFree')
-                  p3OpenSearch()
+                  p3SelectBrowseTab('songs')
                   props.onClose()
                 },
               }, t('online.openFree')),
@@ -195153,6 +195266,7 @@ window.__ModuleLoader__.load({
         tabs = ['songs', 'albums', 'artists', 'folders', 'favorites', 'playlists', 'stats']
         return tabs
       }
+      if (source === 'onlineFree') return ['songs', 'recent']
       if (caps.userPlaylists === true) tabs.push('playlists')
       if (caps.recommendations === true) tabs.push('discover')
       tabs.push('recent')
@@ -195176,7 +195290,7 @@ window.__ModuleLoader__.load({
     }
 
     function p3DefaultPage(source) {
-      if (source === 'local') return 'songs'
+      if (source === 'local' || source === 'onlineFree') return 'songs'
       if (p3SourceCaps(source).userPlaylists === true) return 'playlists'
       return 'recent'
     }
@@ -195438,7 +195552,7 @@ window.__ModuleLoader__.load({
       var source = route.source
       if (source === 'local') return p3LocalTracksFor(route, library, prefs)
       if (page === 'recent') return p3OnlineHistory(source)
-      if (page === 'songs') return p3OnlineTrackList(online.songs || [])
+      if (page === 'songs') return online.songsSource === source ? p3OnlineTrackList(online.songs || []) : []
       if (page === 'playlist') return p3OnlineTrackList(p3OnlinePlaylistSongs())
       if (page === 'album') return p3OnlineTrackList(p3OnlineAlbumsFromStore())
       if (page === 'artist') return p3OnlineTrackList(p3OnlineArtistSongs())
@@ -196157,8 +196271,10 @@ window.__ModuleLoader__.load({
           title = t('v2.allSongs')
           count = songs.length + ' ' + t('p3.unitSong')
         } else {
-          title = t('v2.allSongs')
-          count = (onlineStore.get().songsTotal || 0) + ' ' + t('p3.unitSong')
+          title = t(source === 'onlineFree' ? 'online.freeChart' : 'v2.allSongs')
+          var songList = onlineStore.get()
+          var onlineCount = songList.songsSource === source ? (songList.songsTotal || 0) : 0
+          count = onlineCount > 0 || source !== 'onlineFree' ? onlineCount + ' ' + t('p3.unitSong') : ''
         }
       } else if (page === 'favorites') {
         var favorites = p3CurrentTracks(route, library, online, prefs)
@@ -196878,17 +196994,26 @@ window.__ModuleLoader__.load({
     }
 
     function P3OnlineSongsPage(props) {
+      var guest = props.route.source === 'onlineFree'
+      var sort = guest ? '' : (props.prefs.sortBy || 'title')
+      var order = guest ? '' : (props.prefs.sortDir === 'desc' ? 'desc' : 'asc')
       var [state, setState] = useState({ phase: 'loading', items: [], total: 0, loadingMore: false, error: '' })
       var [page, setPage] = useState(1)
       var [reload, setReload] = useState(0)
+      var requestId = useRef(0)
       useEffect(function () {
         var cancelled = false
-        if (page === 1) setState({ phase: 'loading', items: [], total: 0, loadingMore: false, error: '' })
-        else setState(function (current) { return Object.assign({}, current, { loadingMore: true, error: '' }) })
+        var currentRequest = ++requestId.current
+        if (page === 1) {
+          onlineStore.set({ songsSource: '', songsTotal: 0, songs: [] })
+          setState({ phase: 'loading', items: [], total: 0, loadingMore: false, error: '' })
+        } else setState(function (current) { return Object.assign({}, current, { loadingMore: true, error: '' }) })
         var offset = (page - 1) * P3_ONLINE_SONG_PAGE
-        getJson(API + 'online/songs?provider=' + encodeURIComponent(props.route.source) + '&size=' + String(P3_ONLINE_SONG_PAGE) + '&offset=' + String(offset) + '&sort=' + encodeURIComponent(props.prefs.sortBy || 'title') + '&order=' + (props.prefs.sortDir === 'desc' ? 'desc' : 'asc'))
+        var url = API + 'online/songs?provider=' + encodeURIComponent(props.route.source) + '&size=' + String(P3_ONLINE_SONG_PAGE) + '&offset=' + String(offset)
+        if (!guest) url += '&sort=' + encodeURIComponent(sort) + '&order=' + order
+        getJson(url)
           .then(function (body) {
-            if (cancelled) return
+            if (cancelled || currentRequest !== requestId.current) return
             var rawIncoming = Array.isArray(body.songs) ? body.songs : []
             var total = Number(body.total) || rawIncoming.length
             var rawMerged = page === 1 ? rawIncoming : (onlineStore.get().songs || []).slice()
@@ -196897,11 +197022,11 @@ window.__ModuleLoader__.load({
               rawMerged.forEach(function (item) { seen[String(item.id)] = true })
               rawIncoming.forEach(function (item) { if (seen[String(item.id)] !== true) rawMerged.push(item) })
             }
-            onlineStore.set({ songsTotal: total, songs: rawMerged })
+            onlineStore.set({ songsSource: props.route.source, songsTotal: total, songs: rawMerged })
             setState({ phase: 'ready', items: p3OnlineTrackList(rawMerged), total: total, loadingMore: false, error: '' })
           })
           .catch(function (error) {
-            if (cancelled) return
+            if (cancelled || currentRequest !== requestId.current) return
             if (page === 1) setState({ phase: 'error', items: [], total: 0, loadingMore: false, error: errorText(error) })
             else {
               setState(function (current) { return Object.assign({}, current, { loadingMore: false, error: errorText(error) }) })
@@ -196909,11 +197034,11 @@ window.__ModuleLoader__.load({
             }
           })
         return function () { cancelled = true }
-      }, [props.route.source, props.prefs.sortBy, props.prefs.sortDir, page, reload])
-      useEffect(function () { setPage(1) }, [props.route.source, props.prefs.sortBy, props.prefs.sortDir])
+      }, [props.route.source, sort, order, page, reload])
+      useEffect(function () { setPage(1) }, [props.route.source, sort, order])
       if (state.phase === 'loading') return h('div', { className: 'mpv3-scroll' }, h('div', { className: 'mpv3-scroll-inner is-static' }, h(P3PageHeadFor, { route: props.route, library: props.library, online: props.online, prefs: props.prefs }), h(P3Skeleton, { count: 8 })))
       if (state.phase === 'error') return h(P3GridPage, { route: props.route, library: props.library, online: props.online, prefs: props.prefs }, p3FailureEmpty({ source: props.route.source, error: state.error, retry: function () { setState({ phase: 'loading', items: [], total: 0, loadingMore: false, error: '' }); setPage(1); setReload(reload + 1) } }))
-      if (state.items.length === 0) return h(P3GridPage, { route: props.route, library: props.library, online: props.online, prefs: props.prefs }, h(P3Empty, { icon: 'music', title: t('page.noResults') }))
+      if (state.items.length === 0) return h(P3GridPage, { route: props.route, library: props.library, online: props.online, prefs: props.prefs }, h(P3Empty, { icon: 'music', title: t('page.noResults'), hint: guest ? t('online.freeRecentHint') : '' }))
       var more = state.items.length < state.total
       return h(P3List, {
         items: state.items,
@@ -196927,8 +197052,8 @@ window.__ModuleLoader__.load({
         currentPath: props.currentPath,
         playing: props.playing,
         favoriteSet: props.favoriteSet,
-        selectedSet: {},
-        resetKey: 'online-songs:' + props.route.source + ':' + props.prefs.sortBy + ':' + props.prefs.sortDir,
+        selectedSet: props.selectedSet,
+        resetKey: 'online-songs:' + props.route.source + ':' + sort + ':' + order,
       })
     }
 
@@ -197575,7 +197700,7 @@ window.__ModuleLoader__.load({
       var route = props.route
       if (route.page === 'songs') {
         if (route.source === 'local') return h(P3LocalSongsPage, props)
-        return h(P3OnlineSongsPage, props)
+        return h(P3OnlineSongsPage, Object.assign({}, props, { key: route.source }))
       }
       if (route.page === 'favorites') return h(P3FavoritesPage, props)
       if (route.page === 'albums') return h(P3AlbumsPage, props)
@@ -198238,7 +198363,14 @@ window.__ModuleLoader__.load({
         }
       }
 
-      var tabItems = tabs.map(function (tab) { return { value: tab, label: p3PageLabel(tab) } })
+      var tabItems = tabs.map(function (tab) {
+        var item = { value: tab, label: p3PageLabel(tab) }
+        if (!props.rail) {
+          item.id = 'mpv3-browse-tab-' + tab
+          item.panelId = 'mpv3-browse-panel-' + tab
+        }
+        return item
+      })
       // Tabs stay on their row while songs are selected: the selection actions take the place of
       // the usual right-hand cluster, never the whole bar (the bar used to hide the tabs).
       var tabRow = !props.rail && route.page !== 'search' && tabs.length > 0
@@ -198270,10 +198402,10 @@ window.__ModuleLoader__.load({
         tabRow,
         h('div', { className: 'mpv3-grow' }),
         tracks.length > 0 ? h(IconButton, { icon: 'play', size: 16, title: t('page.playAll'), onClick: function () { p3PlayAll(tracks) } }) : null,
-        h('div', { className: 'mpv3-menu-anchor', ref: sortRef },
+        !(source === 'onlineFree' && active === 'songs') ? h('div', { className: 'mpv3-menu-anchor', ref: sortRef },
           h(IconButton, { icon: 'sort', size: 16, title: t('page.sort'), onClick: function () { setSortOpen(!sortOpen) } }),
           h(P3Menu, { open: sortOpen, anchor: sortRef.current, items: sortItems, align: 'right', onSelect: pickSort, onClose: function () { setSortOpen(false) } }),
-        ),
+        ) : null,
         tracks.length > 0 ? h('div', { className: 'mpv3-menu-anchor', ref: selectRef },
           h(IconButton, { icon: 'checkCircle', size: 16, title: t('page.select'), onClick: function () { setSelectOpen(!selectOpen) } }),
           h(P3Menu, { open: selectOpen, anchor: selectRef.current, items: selectItems, align: 'right', onSelect: pickSelect, onClose: function () { setSelectOpen(false) } }),
@@ -198305,7 +198437,10 @@ window.__ModuleLoader__.load({
           h(P3GridPage, { route: route, library: props.library, online: props.online, prefs: props.prefs }, h(P3Skeleton, { count: 8 })),
         )
       }
-      return h('main', { className: 'mpv3-content' },
+      return h('main', props.browseTabs ? {
+        className: 'mpv3-content', role: 'tabpanel', id: 'mpv3-browse-panel-' + route.page,
+        'aria-labelledby': 'mpv3-browse-tab-' + route.page,
+      } : { className: 'mpv3-content' },
         filter ? h('div', { className: 'mpv3-filterbar' },
           h('button', { type: 'button', className: 'mpv3-chip', onClick: function () { p3SetBrowseFilter(null) } },
             icon('folder', 12),
@@ -198934,8 +199069,8 @@ window.__ModuleLoader__.load({
         h('div', { className: 'mpv3-workspace' },
           !topLayout && !search.open && !collection.snapshot ? h(P3Rail, { library: library, online: online, prefs: prefs }) : null,
           h('div', { className: 'mpv3-main' },
-            !search.open && !collection.snapshot ? h(P3ViewBar, { library: library, online: online, rail: !topLayout }) : null,
-            h(P3Content, { library: library, online: online, prefs: prefs }),
+            !search.open && !collection.snapshot ? h(P3ViewBar, { library: library, online: online, rail: !topLayout, browseTabs: topLayout || wide < 1000 }) : null,
+            h(P3Content, { library: library, online: online, prefs: prefs, browseTabs: topLayout || wide < 1000 }),
           ),
           h(P3Queue, { open: queueOpen, onClose: function () { setQueueOpen(false) }, onLocate: function () { p3LocateCurrent(snap); setQueueOpen(false) } }),
         ),

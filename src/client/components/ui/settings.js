@@ -1502,10 +1502,10 @@ function SettingsSheet(props) {
           h('span', { className: 'mp-online-hint-text' }, t('online.freeHint')),
           h(Button, {
             variant: 'primary',
-            icon: 'search',
+            icon: 'music',
             onClick: function () {
               p3SwitchSource('onlineFree')
-              p3OpenSearch()
+              p3SelectBrowseTab('songs')
               props.onClose()
             },
           }, t('online.openFree')),

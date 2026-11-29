@@ -691,6 +691,19 @@ function KitSegmentedTabs(props) {
       className: cx('mp-segment-tabs', size === 'sm' && 'is-sm', props.className),
       role: 'tablist',
       'aria-label': props.label || '',
+      onKeyDown: function (event) {
+        if (items.length === 0 || !event.target || event.target.getAttribute('role') !== 'tab') return
+        var nextAt = activeAt
+        if (event.key === 'ArrowRight') nextAt = (activeAt + 1) % items.length
+        else if (event.key === 'ArrowLeft') nextAt = (activeAt + items.length - 1) % items.length
+        else if (event.key === 'Home') nextAt = 0
+        else if (event.key === 'End') nextAt = items.length - 1
+        else return
+        event.preventDefault()
+        var next = event.currentTarget.querySelectorAll('[role="tab"]')[nextAt]
+        if (next) next.focus()
+        if (typeof props.onChange === 'function') props.onChange(String(items[nextAt].value))
+      },
     },
     h('span', {
       className: 'mp-segment-tabs-indicator',

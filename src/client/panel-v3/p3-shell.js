@@ -467,7 +467,14 @@ function P3ViewBar(props) {
     }
   }
 
-  var tabItems = tabs.map(function (tab) { return { value: tab, label: p3PageLabel(tab) } })
+  var tabItems = tabs.map(function (tab) {
+    var item = { value: tab, label: p3PageLabel(tab) }
+    if (!props.rail) {
+      item.id = 'mpv3-browse-tab-' + tab
+      item.panelId = 'mpv3-browse-panel-' + tab
+    }
+    return item
+  })
   // Tabs stay on their row while songs are selected: the selection actions take the place of
   // the usual right-hand cluster, never the whole bar (the bar used to hide the tabs).
   var tabRow = !props.rail && route.page !== 'search' && tabs.length > 0
@@ -499,10 +506,10 @@ function P3ViewBar(props) {
     tabRow,
     h('div', { className: 'mpv3-grow' }),
     tracks.length > 0 ? h(IconButton, { icon: 'play', size: 16, title: t('page.playAll'), onClick: function () { p3PlayAll(tracks) } }) : null,
-    h('div', { className: 'mpv3-menu-anchor', ref: sortRef },
+    !(source === 'onlineFree' && active === 'songs') ? h('div', { className: 'mpv3-menu-anchor', ref: sortRef },
       h(IconButton, { icon: 'sort', size: 16, title: t('page.sort'), onClick: function () { setSortOpen(!sortOpen) } }),
       h(P3Menu, { open: sortOpen, anchor: sortRef.current, items: sortItems, align: 'right', onSelect: pickSort, onClose: function () { setSortOpen(false) } }),
-    ),
+    ) : null,
     tracks.length > 0 ? h('div', { className: 'mpv3-menu-anchor', ref: selectRef },
       h(IconButton, { icon: 'checkCircle', size: 16, title: t('page.select'), onClick: function () { setSelectOpen(!selectOpen) } }),
       h(P3Menu, { open: selectOpen, anchor: selectRef.current, items: selectItems, align: 'right', onSelect: pickSelect, onClose: function () { setSelectOpen(false) } }),
@@ -534,7 +541,10 @@ function P3Content(props) {
       h(P3GridPage, { route: route, library: props.library, online: props.online, prefs: props.prefs }, h(P3Skeleton, { count: 8 })),
     )
   }
-  return h('main', { className: 'mpv3-content' },
+  return h('main', props.browseTabs ? {
+    className: 'mpv3-content', role: 'tabpanel', id: 'mpv3-browse-panel-' + route.page,
+    'aria-labelledby': 'mpv3-browse-tab-' + route.page,
+  } : { className: 'mpv3-content' },
     filter ? h('div', { className: 'mpv3-filterbar' },
       h('button', { type: 'button', className: 'mpv3-chip', onClick: function () { p3SetBrowseFilter(null) } },
         icon('folder', 12),
@@ -1163,8 +1173,8 @@ function P3Shell() {
     h('div', { className: 'mpv3-workspace' },
       !topLayout && !search.open && !collection.snapshot ? h(P3Rail, { library: library, online: online, prefs: prefs }) : null,
       h('div', { className: 'mpv3-main' },
-        !search.open && !collection.snapshot ? h(P3ViewBar, { library: library, online: online, rail: !topLayout }) : null,
-        h(P3Content, { library: library, online: online, prefs: prefs }),
+        !search.open && !collection.snapshot ? h(P3ViewBar, { library: library, online: online, rail: !topLayout, browseTabs: topLayout || wide < 1000 }) : null,
+        h(P3Content, { library: library, online: online, prefs: prefs, browseTabs: topLayout || wide < 1000 }),
       ),
       h(P3Queue, { open: queueOpen, onClose: function () { setQueueOpen(false) }, onLocate: function () { p3LocateCurrent(snap); setQueueOpen(false) } }),
     ),

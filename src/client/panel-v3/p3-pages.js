@@ -27,8 +27,10 @@ function p3PageMeta(state, library, online, prefs) {
       title = t('v2.allSongs')
       count = songs.length + ' ' + t('p3.unitSong')
     } else {
-      title = t('v2.allSongs')
-      count = (onlineStore.get().songsTotal || 0) + ' ' + t('p3.unitSong')
+      title = t(source === 'onlineFree' ? 'online.freeChart' : 'v2.allSongs')
+      var songList = onlineStore.get()
+      var onlineCount = songList.songsSource === source ? (songList.songsTotal || 0) : 0
+      count = onlineCount > 0 || source !== 'onlineFree' ? onlineCount + ' ' + t('p3.unitSong') : ''
     }
   } else if (page === 'favorites') {
     var favorites = p3CurrentTracks(route, library, online, prefs)
@@ -748,17 +750,26 @@ function P3CloudPage(props) {
 }
 
 function P3OnlineSongsPage(props) {
+  var guest = props.route.source === 'onlineFree'
+  var sort = guest ? '' : (props.prefs.sortBy || 'title')
+  var order = guest ? '' : (props.prefs.sortDir === 'desc' ? 'desc' : 'asc')
   var [state, setState] = useState({ phase: 'loading', items: [], total: 0, loadingMore: false, error: '' })
   var [page, setPage] = useState(1)
   var [reload, setReload] = useState(0)
+  var requestId = useRef(0)
   useEffect(function () {
     var cancelled = false
-    if (page === 1) setState({ phase: 'loading', items: [], total: 0, loadingMore: false, error: '' })
-    else setState(function (current) { return Object.assign({}, current, { loadingMore: true, error: '' }) })
+    var currentRequest = ++requestId.current
+    if (page === 1) {
+      onlineStore.set({ songsSource: '', songsTotal: 0, songs: [] })
+      setState({ phase: 'loading', items: [], total: 0, loadingMore: false, error: '' })
+    } else setState(function (current) { return Object.assign({}, current, { loadingMore: true, error: '' }) })
     var offset = (page - 1) * P3_ONLINE_SONG_PAGE
-    getJson(API + 'online/songs?provider=' + encodeURIComponent(props.route.source) + '&size=' + String(P3_ONLINE_SONG_PAGE) + '&offset=' + String(offset) + '&sort=' + encodeURIComponent(props.prefs.sortBy || 'title') + '&order=' + (props.prefs.sortDir === 'desc' ? 'desc' : 'asc'))
+    var url = API + 'online/songs?provider=' + encodeURIComponent(props.route.source) + '&size=' + String(P3_ONLINE_SONG_PAGE) + '&offset=' + String(offset)
+    if (!guest) url += '&sort=' + encodeURIComponent(sort) + '&order=' + order
+    getJson(url)
       .then(function (body) {
-        if (cancelled) return
+        if (cancelled || currentRequest !== requestId.current) return
         var rawIncoming = Array.isArray(body.songs) ? body.songs : []
         var total = Number(body.total) || rawIncoming.length
         var rawMerged = page === 1 ? rawIncoming : (onlineStore.get().songs || []).slice()
@@ -767,11 +778,11 @@ function P3OnlineSongsPage(props) {
           rawMerged.forEach(function (item) { seen[String(item.id)] = true })
           rawIncoming.forEach(function (item) { if (seen[String(item.id)] !== true) rawMerged.push(item) })
         }
-        onlineStore.set({ songsTotal: total, songs: rawMerged })
+        onlineStore.set({ songsSource: props.route.source, songsTotal: total, songs: rawMerged })
         setState({ phase: 'ready', items: p3OnlineTrackList(rawMerged), total: total, loadingMore: false, error: '' })
       })
       .catch(function (error) {
-        if (cancelled) return
+        if (cancelled || currentRequest !== requestId.current) return
         if (page === 1) setState({ phase: 'error', items: [], total: 0, loadingMore: false, error: errorText(error) })
         else {
           setState(function (current) { return Object.assign({}, current, { loadingMore: false, error: errorText(error) }) })
@@ -779,11 +790,11 @@ function P3OnlineSongsPage(props) {
         }
       })
     return function () { cancelled = true }
-  }, [props.route.source, props.prefs.sortBy, props.prefs.sortDir, page, reload])
-  useEffect(function () { setPage(1) }, [props.route.source, props.prefs.sortBy, props.prefs.sortDir])
+  }, [props.route.source, sort, order, page, reload])
+  useEffect(function () { setPage(1) }, [props.route.source, sort, order])
   if (state.phase === 'loading') return h('div', { className: 'mpv3-scroll' }, h('div', { className: 'mpv3-scroll-inner is-static' }, h(P3PageHeadFor, { route: props.route, library: props.library, online: props.online, prefs: props.prefs }), h(P3Skeleton, { count: 8 })))
   if (state.phase === 'error') return h(P3GridPage, { route: props.route, library: props.library, online: props.online, prefs: props.prefs }, p3FailureEmpty({ source: props.route.source, error: state.error, retry: function () { setState({ phase: 'loading', items: [], total: 0, loadingMore: false, error: '' }); setPage(1); setReload(reload + 1) } }))
-  if (state.items.length === 0) return h(P3GridPage, { route: props.route, library: props.library, online: props.online, prefs: props.prefs }, h(P3Empty, { icon: 'music', title: t('page.noResults') }))
+  if (state.items.length === 0) return h(P3GridPage, { route: props.route, library: props.library, online: props.online, prefs: props.prefs }, h(P3Empty, { icon: 'music', title: t('page.noResults'), hint: guest ? t('online.freeRecentHint') : '' }))
   var more = state.items.length < state.total
   return h(P3List, {
     items: state.items,
@@ -797,8 +808,8 @@ function P3OnlineSongsPage(props) {
     currentPath: props.currentPath,
     playing: props.playing,
     favoriteSet: props.favoriteSet,
-    selectedSet: {},
-    resetKey: 'online-songs:' + props.route.source + ':' + props.prefs.sortBy + ':' + props.prefs.sortDir,
+    selectedSet: props.selectedSet,
+    resetKey: 'online-songs:' + props.route.source + ':' + sort + ':' + order,
   })
 }
 
@@ -1445,7 +1456,7 @@ function P3PageSwitch(props) {
   var route = props.route
   if (route.page === 'songs') {
     if (route.source === 'local') return h(P3LocalSongsPage, props)
-    return h(P3OnlineSongsPage, props)
+    return h(P3OnlineSongsPage, Object.assign({}, props, { key: route.source }))
   }
   if (route.page === 'favorites') return h(P3FavoritesPage, props)
   if (route.page === 'albums') return h(P3AlbumsPage, props)

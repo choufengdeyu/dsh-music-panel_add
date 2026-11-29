@@ -562,18 +562,20 @@ assert.ok(textOf(onlineSearch).includes('Online Song'), 'online song search rend
   assert.equal(cards.length, 2, 'the account card stays alongside the guest card')
   const guestCard = cards.find((card) => textOf(card).includes('在线免费'))
   assert.ok(guestCard && textOf(guestCard).includes('无需登录'))
-  let openSearch
+  let browseSongs
   walk(guestCard, (node) => {
-    if (node.type === 'button' && textOf(node).includes('前往搜索')) openSearch = node.props.onClick
+    if (node.type === 'button' && textOf(node).includes('浏览歌曲')) browseSongs = node.props.onClick
   })
-  assert.equal(typeof openSearch, 'function')
-  openSearch()
+  assert.equal(typeof browseSongs, 'function')
+  internals.p3RouteStore.set({ page: 'search', query: 'Previous' })
+  browseSongs()
   assert.equal(closed, true)
   assert.equal(internals.p3BrowseStore.get().source, 'onlineFree')
-  assert.equal(internals.p3RouteStore.get().page, 'search')
-  assert.deepEqual(internals.p3Tabs('onlineFree'), ['recent'])
+  assert.equal(internals.p3RouteStore.get().page, 'songs')
+  assert.deepEqual(internals.p3Tabs('onlineFree'), ['songs', 'recent'])
+  assert.ok(textOf(panel()).includes('网易云热歌榜'))
 
-  internals.p3RouteStore.set({ query: 'Guest' })
+  internals.p3RouteStore.set({ page: 'search', query: 'Guest' })
   internals.onlineStore.set({ provider: 'onlineFree', phase: 'error', error: 'unavailable' })
   const errorTree = textOf(panel())
   assert.ok(errorTree.includes('重试'), 'guest search failure offers retry')

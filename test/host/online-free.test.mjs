@@ -172,6 +172,27 @@ function expectStatus(res, status) {
   return res.json()
 }
 
+test('Online Free chart loads anonymously in rank order and returns song-only identities', async (t) => {
+  registerOnlineSources()
+  const chart = [[null, { id: -1, name: 'Invalid' }, track, track, { ...track, id: 19, name: 'Second' }], [], null]
+  const script = scripted(chart.map((tracks) => netease('/api/playlist/detail', { id: '3778678' }, {
+    code: 200, result: { tracks },
+  })))
+  t.mock.method(globalThis, 'fetch', script.fetchFn)
+  const call = rig()
+  const path = '/online/songs?provider=onlineFree&size=30&sort=title&order=desc'
+  const found = expectStatus(await call(path), 200)
+  assert.equal(found.total, 2)
+  assert.deepEqual(found.songs.map(({ provider, id, title, artist, durationMs, albumDetail, coverUrl }) =>
+    [provider, id, title, artist, durationMs, albumDetail.ref, coverUrl]), [
+    [anonymous, id, track.name, 'Alice / Bob', 193123, false, ''],
+    [anonymous, '19', 'Second', 'Alice / Bob', 193123, false, ''],
+  ])
+  assert.deepEqual(expectStatus(await call(path), 200).songs, [])
+  assert.equal(expectStatus(await call(path), 502).error.code, 'SONGS_FAILED')
+  script.done()
+})
+
 test('registered Host search, lyrics, audio and account/cache routes keep a separate anonymous identity', async (t) => {
   registerOnlineSources()
   const call = rig()

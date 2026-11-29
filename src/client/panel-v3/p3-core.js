@@ -110,6 +110,7 @@ function p3Tabs(source) {
     tabs = ['songs', 'albums', 'artists', 'folders', 'favorites', 'playlists', 'stats']
     return tabs
   }
+  if (source === 'onlineFree') return ['songs', 'recent']
   if (caps.userPlaylists === true) tabs.push('playlists')
   if (caps.recommendations === true) tabs.push('discover')
   tabs.push('recent')
@@ -133,7 +134,7 @@ function p3SearchKinds(source) {
 }
 
 function p3DefaultPage(source) {
-  if (source === 'local') return 'songs'
+  if (source === 'local' || source === 'onlineFree') return 'songs'
   if (p3SourceCaps(source).userPlaylists === true) return 'playlists'
   return 'recent'
 }
@@ -395,7 +396,7 @@ function p3CurrentTracks(state, library, online, prefs) {
   var source = route.source
   if (source === 'local') return p3LocalTracksFor(route, library, prefs)
   if (page === 'recent') return p3OnlineHistory(source)
-  if (page === 'songs') return p3OnlineTrackList(online.songs || [])
+  if (page === 'songs') return online.songsSource === source ? p3OnlineTrackList(online.songs || []) : []
   if (page === 'playlist') return p3OnlineTrackList(p3OnlinePlaylistSongs())
   if (page === 'album') return p3OnlineTrackList(p3OnlineAlbumsFromStore())
   if (page === 'artist') return p3OnlineTrackList(p3OnlineArtistSongs())
