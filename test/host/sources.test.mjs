@@ -194,8 +194,15 @@ import { ONLINE_SPECS, omni as builtinOmni, registry as builtinRegistry, registe
   resetSources()
   const registered = registerOnlineSources()
   // 网易云与 QQ 由各自的 Folia 移植源另行注册。在线免费不是网易云账号源。
-  assert.deepEqual(registered.map((source) => source.id), ['kugouLite', 'navidrome', 'onlineFree'])
+  assert.deepEqual(registered.map((source) => source.id), ['kugouLite', 'navidrome', 'onlineFree', 'joox'])
   assert.equal(builtinRegistry.get('onlineFree').requiresAccount, false)
+  // JOOX 走匿名 GD 网关：只读搜索/播放/歌词，不开放任何写入或账号能力。
+  assert.equal(builtinRegistry.get('joox').requiresAccount, false)
+  assert.equal(builtinRegistry.get('joox').capabilities.search, true)
+  assert.equal(builtinRegistry.get('joox').capabilities.playback, true)
+  assert.equal(builtinRegistry.get('joox').capabilities.lyrics, true)
+  assert.equal(builtinRegistry.get('joox').capabilities.likes, false)
+  assert.equal(builtinRegistry.get('joox').capabilities.playlistAdd, false)
   // 网易云的登记在它自己的测试里（netease-folia-source.test.mjs）。
   assert.equal(builtinRegistry.get('netease'), null)
   assert.equal(builtinRegistry.get('navidrome').capabilities.loginPassword, true)
@@ -216,7 +223,7 @@ import { ONLINE_SPECS, omni as builtinOmni, registry as builtinRegistry, registe
   assert.deepEqual(builtinRegistry.get('kugouLite').qualityLevels, ['standard', 'high', 'lossless'])
   assert.deepEqual(builtinRegistry.get('navidrome').qualityLevels, ['original'])
   assert.deepEqual(builtinOmni.loginMethods('navidrome'), ['password'])
-  assert.deepEqual(builtinOmni.summaries().map((s) => s.id), [...ONLINE_SPECS.map((s) => s.id), 'onlineFree'])
+  assert.deepEqual(builtinOmni.summaries().map((s) => s.id), [...ONLINE_SPECS.map((s) => s.id), 'onlineFree', 'joox'])
   resetSources()
   assert.deepEqual(builtinRegistry.summaries(), [])
 }

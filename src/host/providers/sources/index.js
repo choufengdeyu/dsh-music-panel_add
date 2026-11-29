@@ -16,6 +16,7 @@ import { configureBodianFolia, createBodianFoliaSource } from './bodian-folia/in
 import { configureKugouFolia } from './kugou-folia/instance.js'
 import { configureNeteaseFolia, createNeteaseFoliaSource } from './netease-folia/index.js'
 import { createOnlineFreeSource } from './online-free.js'
+import { createJooxSource } from './joox.js'
 import { configureQqFolia, createQqFoliaSource } from './qq-folia/index.js'
 import { configureQishuiFolia, createQishuiFoliaSource } from './qishui-folia/index.js'
 
@@ -190,6 +191,7 @@ export const omni = createOmni(registry)
 export function registerOnlineSources() {
   for (const spec of ONLINE_SPECS) registry.register(createOnlineAdapter(spec))
   registry.register(createOnlineFreeSource())
+  registry.register(createJooxSource())
   return registry.list().filter((source) => source.kind === 'online')
 }
 

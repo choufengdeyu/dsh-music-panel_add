@@ -19,6 +19,7 @@ import { readTrackMeta } from '../../services/media/meta.js'
 import { createCacheWriter } from '../../services/media/cache-writer.js'
 import { omni } from '../../providers/sources/index.js'
 import { hotSearchWords, isAllowedOnlineFreeAudioUrl, isOnlineFreeAudioType, ONLINE_FREE_ID, sniffOnlineFreeAudio } from '../../providers/sources/online-free.js'
+import { isAllowedJooxAudioUrl, JOOX_ID } from '../../providers/sources/joox.js'
 import { MusicError } from '../../services/core/errors.js'
 import { resolveLegacyStream } from '../../providers/index.js'
 import * as ND from '../../providers/navidrome.js'
@@ -313,14 +314,18 @@ export function createOnlineRoutes(deps) {
     })
   }
 
-  // The anonymous source never opens a provider-store slot, even through a
-  // route that will reject an unsupported capability later.
-  const sourceCookie = (provider) => provider === ONLINE_FREE_ID || providerStore === undefined ? '' : providerStore.cookie(provider)
-  const sourceSession = (provider) => provider === ONLINE_FREE_ID || providerStore === undefined ? {} : providerStore.session(provider)
+  // Anonymous sources never open a provider-store slot, even through a route
+  // that will reject an unsupported capability later.
+  const isAnonymousSource = (provider) => provider === ONLINE_FREE_ID || provider === JOOX_ID
+  const sourceCookie = (provider) => isAnonymousSource(provider) || providerStore === undefined ? '' : providerStore.cookie(provider)
+  const sourceSession = (provider) => isAnonymousSource(provider) || providerStore === undefined ? {} : providerStore.session(provider)
 
   function requireSafeOnlineFreeStream(provider, stream) {
     if (provider === ONLINE_FREE_ID && !isAllowedOnlineFreeAudioUrl(stream?.url)) {
       throw new MusicError('Online Free: no trusted audio link was found', { code: 'not-playable' })
+    }
+    if (provider === JOOX_ID && !isAllowedJooxAudioUrl(stream?.url)) {
+      throw new MusicError('Joox: no trusted audio link was found', { code: 'not-playable' })
     }
   }
 
@@ -344,7 +349,7 @@ export function createOnlineRoutes(deps) {
    * `anyQuality` is set (the "no URL at all" fallback). Returns false when nothing is served.
    */
   async function serveCachedAudio(req, res, provider, id, options = {}) {
-    if (provider === ONLINE_FREE_ID || mediaCache === undefined) return false
+    if (isAnonymousSource(provider) || mediaCache === undefined) return false
     if (cacheWriter !== null && cacheWriter.isDistrusted(provider, id)) return false
     const quality = typeof options.quality === 'string' && options.quality !== '' ? options.quality : ''
     const cached = await mediaCache.lookup(provider, id)
@@ -722,8 +727,8 @@ export function createOnlineRoutes(deps) {
           ? requestedQuality
           : config.onlineQuality || 'high'
         try {
-          const stream = await resolveStreamInfo(provider, id, provider === ONLINE_FREE_ID ? '' : quality)
-          if (provider === ONLINE_FREE_ID) return sendJson(res, 200, { ok: true })
+          const stream = await resolveStreamInfo(provider, id, isAnonymousSource(provider) ? '' : quality)
+          if (isAnonymousSource(provider)) return sendJson(res, 200, { ok: true })
           return sendJson(res, 200, {
             ok: true,
             preview: stream !== null && stream.preview === true,
@@ -750,7 +755,7 @@ export function createOnlineRoutes(deps) {
         const noReplacement = () => { res.writeHead(204, { 'cache-control': 'no-store' }); res.end() }
         const provider = (params.get('provider') || '').trim()
         const id = (params.get('id') || '').trim()
-        if (id === '' || provider === ONLINE_FREE_ID || !isOnlineSource(provider)) return noReplacement()
+        if (id === '' || isAnonymousSource(provider) || !isOnlineSource(provider)) return noReplacement()
         const config = await settings.read()
         const quality = config.onlineQuality || 'high'
         // Only a recently resolved stream can trigger the normal alternate platform APIs.
@@ -805,7 +810,7 @@ export function createOnlineRoutes(deps) {
         const quality = ['standard', 'high', 'lossless', 'hires'].includes(requestedQuality)
           ? requestedQuality
           : config.onlineQuality || 'high'
-        const anonymous = provider === ONLINE_FREE_ID
+        const anonymous = isAnonymousSource(provider)
         const legacyStreamRequest = !anonymous && params.get('legacy') === '1'
         try {
           // 1) A copy written after a full play (Folia's rule) plays before the platform is
@@ -1119,7 +1124,7 @@ export function createOnlineRoutes(deps) {
           return fail(res, 400, 'BAD_REQUEST', '缺少 provider / id')
         }
         try {
-          const cached = provider === ONLINE_FREE_ID || mediaCache === undefined ? null : await mediaCache.lookup(provider, id)
+          const cached = isAnonymousSource(provider) || mediaCache === undefined ? null : await mediaCache.lookup(provider, id)
           if (cached === null) {
             return sendJson(res, 200, { ok: true, cached: false })
           }
@@ -1159,7 +1164,7 @@ export function createOnlineRoutes(deps) {
           // A record written before the payload kept word timing can carry matched.wordLevel
           // but only line text. Re-read that same source once, the way Folia repairs an
           // override that has lost its word timeline, instead of degrading to estimated words.
-          if (provider !== ONLINE_FREE_ID && record !== null
+          if (!isAnonymousSource(provider) && record !== null
             && record.matched !== null
             && record.matched.wordLevel === true
             && payload !== null
@@ -1278,7 +1283,7 @@ export function createOnlineRoutes(deps) {
         const provider = (params.get('provider') || '').trim()
         const id = (params.get('id') || '').trim()
         if (!isOnlineSource(provider) || id === '') return fail(res, 400, 'BAD_REQUEST', '缺少 provider / id')
-        if (provider === ONLINE_FREE_ID) return sendJson(res, 200, { ok: true, match: null, persisted: false })
+        if (isAnonymousSource(provider)) return sendJson(res, 200, { ok: true, match: null, persisted: false })
         // Without a title there is nothing to search for, so the answer says nothing about
         // this track: it must not be cached (a miss cached here would hide the real answer
         // for a day once the client had the metadata).
@@ -1429,7 +1434,7 @@ export function createOnlineRoutes(deps) {
         const id = (params.get('id') || '').trim()
         if (provider !== 'navidrome') {
           // A cached copy keeps the provider's gain; a miss has no platform data.
-          const cached = provider === ONLINE_FREE_ID || mediaCache === undefined ? null : await mediaCache.lookup(provider, id)
+          const cached = isAnonymousSource(provider) || mediaCache === undefined ? null : await mediaCache.lookup(provider, id)
           const cachedGain = cached && cached.replayGain ? cached.replayGain : null
           return sendJson(res, 200, {
             ok: true,
@@ -1483,7 +1488,7 @@ export function createOnlineRoutes(deps) {
         if (!isOnlineSource(provider) || id === '') {
           return fail(res, 400, 'BAD_REQUEST', '缺少 provider / id')
         }
-        if (provider === ONLINE_FREE_ID) return sendJson(res, 200, { ok: true, quality: '', playable: null })
+        if (isAnonymousSource(provider)) return sendJson(res, 200, { ok: true, quality: '', playable: null })
         try {
           const cookie = await sourceCookie(provider)
           const session = await sourceSession(provider)
@@ -1548,7 +1553,7 @@ export function createOnlineRoutes(deps) {
         }
         // A lookup cannot establish availability or full duration, and a bulk
         // status check should not fan out into third-party CDN probes.
-        if (provider === ONLINE_FREE_ID) return sendJson(res, 200, { ok: true, playable: {} })
+        if (isAnonymousSource(provider)) return sendJson(res, 200, { ok: true, playable: {} })
         const cookie = await sourceCookie(provider)
         const session = await sourceSession(provider)
         const config = await settings.read()
@@ -1702,7 +1707,7 @@ export function createOnlineRoutes(deps) {
         }
         const provider = String(body?.provider || '')
         if (!isOnlineSource(provider)) return fail(res, 400, 'BAD_PROVIDER', '未知平台')
-        if (provider === ONLINE_FREE_ID || accountReads === undefined) return sendJson(res, 200, { ok: true, account: null })
+        if (isAnonymousSource(provider) || accountReads === undefined) return sendJson(res, 200, { ok: true, account: null })
         try {
           const account = await accountReads.read(provider, 'sync')
           return sendJson(res, 200, { ok: true, account })
@@ -1716,7 +1721,7 @@ export function createOnlineRoutes(deps) {
         if (!isOnlineSource(provider)) return fail(res, 400, 'BAD_PROVIDER', '未知平台')
         return sendJson(res, 200, {
           ok: true,
-          account: provider === ONLINE_FREE_ID || accountStore === undefined ? null : await accountStore.get(provider),
+          account: isAnonymousSource(provider) || accountStore === undefined ? null : await accountStore.get(provider),
         })
       }
 
@@ -1840,7 +1845,7 @@ export function createOnlineRoutes(deps) {
         if (!isOnlineSource(provider)) {
           return fail(res, 400, 'BAD_PROVIDER', '未知平台')
         }
-        if (provider === ONLINE_FREE_ID) return sendJson(res, 200, { ok: true })
+        if (isAnonymousSource(provider)) return sendJson(res, 200, { ok: true })
         // The bridge clears the stored session and drops any pending QR state.
         await login.logout(provider)
         if (accountReads !== undefined) await accountReads.signOut(provider)
@@ -2309,7 +2314,7 @@ export function createOnlineRoutes(deps) {
       if (pathname === '/online/cover' && method === 'GET') {
         const provider = (params.get('provider') || '').trim()
         const id = (params.get('id') || '').trim()
-        if (provider === ONLINE_FREE_ID) return fail(res, 404, 'COVER_FAILED', 'Online Free: cover unavailable')
+        if (isAnonymousSource(provider)) return fail(res, 404, 'COVER_FAILED', 'Anonymous source: cover unavailable')
         const kind = (params.get('kind') || '').trim()
         // Stable resource identity: playlist/album covers use a kind prefix so a playlist
         // never shares a cache entry with a song or another collection id.
@@ -2392,7 +2397,7 @@ export function createOnlineRoutes(deps) {
           return fail(res, 400, 'BAD_REQUEST', '缺少 provider / id')
         }
         // A resolver hit gives no proof that this asset is a complete track.
-        if (provider === ONLINE_FREE_ID || cacheWriter === null) {
+        if (isAnonymousSource(provider) || cacheWriter === null) {
           return sendJson(res, 200, { ok: true, stored: false, reason: 'unavailable' })
         }
         const requestedQuality = String(body?.quality || '')
@@ -2424,7 +2429,7 @@ export function createOnlineRoutes(deps) {
         }
         // The copy failed to decode: bypass it for the rest of this process, like Folia's
         // session-scoped distrust mark. A successful write clears it.
-        if (provider !== ONLINE_FREE_ID && cacheWriter !== null) cacheWriter.markDistrusted(provider, id)
+        if (!isAnonymousSource(provider) && cacheWriter !== null) cacheWriter.markDistrusted(provider, id)
         return sendJson(res, 200, { ok: true })
       }
 
@@ -2434,7 +2439,7 @@ export function createOnlineRoutes(deps) {
         if (!isOnlineSource(provider) || id === '') {
           return fail(res, 400, 'BAD_REQUEST', '缺少 provider / id')
         }
-        const cached = provider === ONLINE_FREE_ID || mediaCache === undefined ? null : await mediaCache.lookup(provider, id)
+        const cached = isAnonymousSource(provider) || mediaCache === undefined ? null : await mediaCache.lookup(provider, id)
         return sendJson(res, 200, {
           ok: true,
           cached: cached !== null,
@@ -2484,7 +2489,7 @@ export function createOnlineRoutes(deps) {
         // Every registered platform the store knows about is refreshed; the
         // registry is the platform list, not this loop.
         for (const provider of Object.keys(summary)) {
-          if (provider === ONLINE_FREE_ID || !registeredIds.has(provider)) continue
+          if (isAnonymousSource(provider) || !registeredIds.has(provider)) continue
           if (summary[provider] && summary[provider].loggedIn === true) {
             const account = accounts[provider]
             if (account?.user) {
@@ -2534,8 +2539,8 @@ export function createOnlineRoutes(deps) {
         const registered = new Set()
         for (const source of onlineSources) {
           registered.add(source.id)
-          const account = source.id === ONLINE_FREE_ID ? null : accounts[source.id] ?? null
-          const row = source.id === ONLINE_FREE_ID ? null : summary[source.id] ?? null
+          const account = isAnonymousSource(source.id) ? null : accounts[source.id] ?? null
+          const row = isAnonymousSource(source.id) ? null : summary[source.id] ?? null
           const storedSignedIn = row?.loggedIn === true
           // 移植源（Folia）的登录态在它自己的存储里。迁移前写进 sessions.json 的条目还在，
           // 直接信它会把「早已失效的登录」显示成已登录；所以对移植源以它自己的账号为准。
