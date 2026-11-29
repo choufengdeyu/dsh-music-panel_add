@@ -293,7 +293,7 @@ var mseFallbackToken = -1
   // pattern (restore the queue and position, then stay paused). The clock
   // only counts time that naturally advanced while playing, so dragging
   // the seek bar never inflates the statistics.
-  var session = { path: '', seconds: 0, pending: 0, lastTime: 0, counted: false }
+  var session = { path: '', seconds: 0, pending: 0, lastTime: 0, counted: false, previewReplacement: null }
   var lastStateSave = 0
   var restoreAttempted = false
   var pendingResumeSeconds = null
@@ -312,6 +312,8 @@ var mseFallbackToken = -1
       counted: false,
       reported: false,
       preview: false,
+      previewReplacement: null,
+      checkedFragment: false,
       // Where a preview clip starts inside the whole song (Folia's clipStartMs); 0 for a
       // whole song and for every source that does not tell.
       clipStartMs: 0,
@@ -325,7 +327,7 @@ var mseFallbackToken = -1
    */
   function reportProviderPlayback(item) {
     if (item === null || item === undefined || session.reported === true) return
-    if (session.preview === true) return
+    if (session.preview === true || session.previewReplacement !== null) return
     if (session.seconds < 30) return
     if (readPrefs().playbackReports !== true) return
     var provider = String(item.onlineProvider || '')
@@ -356,6 +358,7 @@ var mseFallbackToken = -1
   function reportPlayed(item) {
     if (item === null || item === undefined) return
     if (!item.onlineProvider || !item.onlineId) return
+    if (session.preview === true || session.previewReplacement !== null) return
     var settings = readPrefs()
     if (settings.onlineCacheEnabled !== true) return
     var limitGb = Number(settings.onlineCacheLimitGb)
@@ -1039,7 +1042,12 @@ var mseFallbackToken = -1
     if (state.queue.length === 0) return
     if (state.loop === 'one') {
       reportProviderPlayback(currentItem())
+      var previousSession = session
       resetSession(currentItem())
+      session.preview = previousSession.preview
+      session.clipStartMs = previousSession.clipStartMs
+      session.previewReplacement = previousSession.previewReplacement
+      session.checkedFragment = previousSession.checkedFragment
       if (audio) {
         audio.currentTime = 0
         audio.play().catch(function () {})
@@ -1088,6 +1096,15 @@ var mseFallbackToken = -1
       reason = ''
     }
     var failedTrack = state.queue[state.index] || null
+    if (failedTrack !== null && session.previewReplacement !== null) {
+      var originalPreview = session.previewReplacement
+      var shouldPlayPreview = captureMseFallbackIntent()
+      session.previewReplacement = null
+      pendingAutoplay = shouldPlayPreview
+      currentBlob = null
+      playOriginalPreview(failedTrack, loadToken, { promise: Promise.resolve(), resolve: function () {} }, originalPreview)
+      return
+    }
     // Folia never decodes an online song through MediaSource: it hands the address to the
     // media element, which sniffs the container itself. Keep that as the safety net when an
     // MSE append/decoder rejects a stream whose declared type was wrong (issue #28).
@@ -1635,6 +1652,9 @@ var mseFallbackToken = -1
         releaseObjectUrl()
         objectUrl = URL.createObjectURL(blob)
         currentBlob = blob
+        audio.addEventListener('loadedmetadata', function () {
+          if (audio !== null && currentBlob === blob) checkOnlineFragment(item, token, Number(audio.duration))
+        }, { once: true })
         loadActiveSource(objectUrl)
         applyDirectSavedStart(item, token)
         loudness.resolve()
@@ -1726,6 +1746,81 @@ var mseFallbackToken = -1
     patch({ playing: false })
   }
 
+  function playOriginalPreview(item, token, loudness, info) {
+    if (token !== loadToken) return
+    session.preview = true
+    session.clipStartMs = Math.max(0, Number(info.clipStartMs) || 0)
+    if (info.preview === true) showToast(t('online.previewOnly'))
+    playOnlineMse(item, token, loudness)
+  }
+
+  // Never infer a fragment from the MSE prefix or its manually assigned duration.
+  // Callers supply a browser-measured duration only after fetching all the bytes.
+  function checkOnlineFragment(item, token, mediaDuration) {
+    var catalogue = Number(item.durationSec)
+    if (token !== loadToken || session.preview || session.checkedFragment || !item.title || !item.artist || !item.album ||
+        !(mediaDuration >= 1 && mediaDuration < catalogue * 0.75 && catalogue - mediaDuration >= 8)) return
+    session.checkedFragment = true
+    session.preview = true
+    tryPreviewReplacement(item, token, { resolve: function () {} }, { observedSec: mediaDuration })
+  }
+
+  function tryPreviewReplacement(item, token, loudness, info) {
+    if (!item.title || !item.artist || !item.album || !(Number(item.durationSec) > 0)) {
+      playOriginalPreview(item, token, loudness, info)
+      return
+    }
+    var url = API + 'online/preview-replacement?' + new URLSearchParams({
+      provider: item.onlineProvider, id: item.onlineId || '',
+      title: item.title, artist: item.artist, album: item.album, durationSec: item.durationSec,
+      observedSec: info.observedSec || '',
+    }).toString()
+    var controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+    fetchAbort = controller
+    var timer = controller === null ? null : setTimeout(function () { controller.abort() }, 8500)
+    fetch(url, controller === null ? {} : { signal: controller.signal })
+      .then(function (response) { return response.status === 200 ? response.blob() : null })
+      .catch(function () { return null })
+      .then(function (blob) {
+        if (timer !== null) clearTimeout(timer)
+        if (token !== loadToken || fetchAbort !== controller) {
+          loudness.resolve()
+          return
+        }
+        fetchAbort = null
+        if (audio === null || blob === null || blob.size === 0 ||
+            (typeof audio.canPlayType === 'function' && audio.canPlayType(blob.type) === '')) {
+          if (!info.observedSec) playOriginalPreview(item, token, loudness, info)
+          return
+        }
+        if (info.observedSec) {
+          // Let the original play while checking. Switch only now that replacement bytes are ready.
+          pendingAutoplay = pendingAutoplay || state.playing || !audio.paused
+          abortCrossfade()
+          stopOnlineMse()
+          session.preview = false
+          state = Object.assign({}, state, { duration: Number(item.durationSec) || 0, currentTime: 0, buffered: 0 })
+        }
+        session.previewReplacement = info
+        prepareOnlineElement()
+        releaseObjectUrl()
+        objectUrl = URL.createObjectURL(blob)
+        currentBlob = blob
+        return loadActiveSource(objectUrl).then(function (loaded) {
+          if (token !== loadToken || session.previewReplacement !== info) { loudness.resolve(); return }
+          if (loaded === false) throw new Error('Replacement could not be loaded')
+          applyDirectSavedStart(item, token)
+          loudness.resolve()
+          if (pendingAutoplay) playAfterLoudness(token)
+        })
+      })
+      .catch(function () {
+        if (token !== loadToken || session.previewReplacement !== info) { loudness.resolve(); return }
+        session.previewReplacement = null
+        playOriginalPreview(item, token, loudness, info)
+      })
+  }
+
   function playOnlineEntry(item, token, loudness) {
     var playStream = function () {
       // Folia asks the provider for audio before it starts, and the answer says whether this
@@ -1746,10 +1841,9 @@ var mseFallbackToken = -1
             onlineFailureSkipOrStop(info.case)
             return
           }
-          if (info && info.preview === true && session.preview !== true) {
-            session.preview = true
-            session.clipStartMs = Math.max(0, Number(info.clipStartMs) || 0)
-            showToast(t('online.previewOnly'))
+          if (info && info.preview === true) {
+            tryPreviewReplacement(item, token, loudness, info)
+            return
           }
           playOnlineMse(item, token, loudness)
         }, function () {
@@ -1898,7 +1992,11 @@ var mseFallbackToken = -1
           if (queue.length === 0) {
             if (done && !ended && mediaSource.readyState === 'open') {
               ended = true
-              try { mediaSource.endOfStream() } catch (error) {}
+              try {
+                mediaSource.endOfStream()
+                var ranges = sourceBuffer && sourceBuffer.buffered
+                if (ranges && ranges.length === 1 && ranges.start(0) < 1) checkOnlineFragment(item, token, ranges.end(0))
+              } catch (error) {}
             }
             return
           }

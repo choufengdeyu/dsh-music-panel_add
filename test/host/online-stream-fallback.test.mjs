@@ -301,6 +301,92 @@ try {
     globalThis.fetch = oldFetch
   }
 }
+// A replacement uses only the registered platform flow, refuses different versions
+// and unmarked short clips, and delivers the same complete bytes it checked.
+{
+  const wav = (seconds) => {
+    const samples = 8000 * seconds
+    const data = Buffer.alloc(44 + samples * 2)
+    data.write('RIFF', 0); data.writeUInt32LE(data.length - 8, 4); data.write('WAVEfmt ', 8)
+    data.writeUInt32LE(16, 16); data.writeUInt16LE(1, 20); data.writeUInt16LE(1, 22)
+    data.writeUInt32LE(8000, 24); data.writeUInt32LE(16000, 28)
+    data.writeUInt16LE(2, 32); data.writeUInt16LE(16, 34); data.write('data', 36)
+    data.writeUInt32LE(samples * 2, 40)
+    return data
+  }
+  const search = omni.searchPage
+  const checked = []
+  const track = { id: 'match', title: 'A Song', artist: 'A Singer', album: 'The Album', durationSec: 10 }
+  let candidates = [track]
+  let candidateStream = { url: 'https://93.184.216.34/candidate', preview: true }
+  try {
+    omni.searchPage = async (provider, query) => {
+      assert.notEqual(provider, 'onlineFree')
+      assert.notEqual(provider, 'kugouLite')
+      assert.equal(query, 'A Song A Singer')
+      return { results: provider === 'netease' ? candidates : [] }
+    }
+    omni.stream = async (provider, id) => {
+      if (provider === 'kugouLite') return { url: 'https://cdn.test/original', preview: id === 'only-preview', clipStartMs: 1800 }
+      checked.push(id)
+      return candidateStream
+    }
+    let candidateBody = wav(3)
+    globalThis.fetch = async (url) => new Response(String(url).endsWith('/candidate') ? candidateBody : wav(3))
+    const get = async (path) => {
+      const res = fakeRes()
+      await handler(fakeReq('/music/online/' + path), res)
+      return res
+    }
+    const query = new URLSearchParams({ provider: 'kugouLite', id: 'only-preview', ...track, id: 'only-preview' })
+    const replacement = 'preview-replacement?' + query
+    assert.equal((await get(replacement)).status, 204, 'no alternative search before the original preview resolves')
+    await get('stream-info?provider=kugouLite&id=full')
+    assert.equal((await get(replacement.replace('only-preview', 'full'))).status, 204, 'full original does not trigger search')
+    const info = await get('stream-info?provider=kugouLite&id=only-preview')
+    assert.equal(info.json().preview, true)
+    assert.equal(info.json().clipStartMs, 1800)
+    candidates = [{ ...track, title: 'A Song (Live)' }, { ...track, album: 'Another Album' }, { ...track, durationSec: 60 }]
+    assert.equal((await get(replacement)).status, 204)
+    assert.deepEqual(checked, [], 'different versions were never resolved')
+    candidates = [track, { ...track, id: 'ambiguous' }]
+    assert.equal((await get(replacement)).status, 204)
+    assert.deepEqual(checked, [], 'ambiguous catalogue results were never resolved')
+    candidates = [track]
+    assert.equal((await get(replacement)).status, 204, 'another explicit preview does not replace the origin')
+    candidateStream.preview = false
+    assert.equal((await get(replacement)).status, 204, 'the downloaded short fragment is rejected even without a flag')
+    candidateBody = wav(10)
+    const full = await get(replacement)
+    assert.equal(full.status, 200)
+    assert.equal(full.headers['content-type'], 'audio/wav')
+    assert.equal(full.headers['content-length'], String(candidateBody.length))
+    assert.equal(full.headers['cache-control'], 'no-store')
+    assert.equal((await get('stream-info?provider=kugouLite&id=only-preview')).json().preview, true, 'original preview remains available')
+
+    // The replacement fetch is a server-to-server download: no credentials, no redirect,
+    // no localhost / private-network target, whatever the platform API returned.
+    let fetchOptions = null
+    globalThis.fetch = async (url, options) => {
+      fetchOptions = options
+      return new Response(candidateBody, { status: 200 })
+    }
+    assert.equal((await get(replacement)).status, 200)
+    assert.equal(fetchOptions.redirect, 'error', 'CDN redirects must not bypass the URL check')
+    assert.equal(fetchOptions.credentials, 'omit', 'no cookies may follow a replacement URL')
+    for (const url of [
+      'http://127.0.0.1/candidate',
+      'http://192.168.1.1/candidate',
+      'http://user:pass@cdn.test/candidate',
+    ]) {
+      candidateStream = { url, preview: false }
+      assert.equal((await get(replacement)).status, 204, 'unsafe candidate URL is rejected: ' + url)
+      candidateStream = { url: 'https://93.184.216.34/candidate', preview: false }
+    }
+  } finally {
+    omni.searchPage = search
+  }
+}
 } finally {
   omni.stream = originalStream
   globalThis.fetch = originalFetch

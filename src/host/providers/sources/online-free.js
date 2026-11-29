@@ -8,6 +8,8 @@ const GD_API = 'https://music-api.gdstudio.xyz/api.php'
 // AlgerMusicPlayer @ fa56d0a1a22408e3ac635f451f3c0bea71171a1e: src/renderer/api/gdmusic.ts
 const GD_SOURCES = ['joox', 'tidal', 'netease']
 const SEARCH_LIMIT = 30
+const HOT_CHART_ID = '3778678'
+const HOT_CHART_LIMIT = 30
 
 const audioHosts = {
   netease: /^m(?:\d{1,3}c?)?\.music\.126\.net$/,
@@ -225,6 +227,22 @@ export function createOnlineFreeSource({ fetchFn = (...args) => globalThis.fetch
     loginMethods: [],
     qualityLevels: [],
     searchPage,
+    async songs(_ctx, size) {
+      const limit = Number.isFinite(size) ? Math.max(1, Math.min(HOT_CHART_LIMIT, Math.trunc(size))) : HOT_CHART_LIMIT
+      // Use the public chart's metadata only. IDs still belong to Online Free,
+      // and the normal playback resolver decides whether a track is available.
+      const body = await netease('/api/playlist/detail', { id: HOT_CHART_ID })
+      if (!Array.isArray(body.result?.tracks)) {
+        throw new MusicError('Online Free: invalid hot chart response', { code: 'invalid-response' })
+      }
+      const songs = new Map()
+      for (const row of body.result.tracks) {
+        const song = row && mapSong(row)
+        if (song && !songs.has(song.id)) songs.set(song.id, song)
+        if (songs.size === limit) break
+      }
+      return [...songs.values()]
+    },
     async search(query, page, ctx) {
       const { results, ...paging } = await searchPage(query, ctx, page)
       return { songs: results, ...paging }

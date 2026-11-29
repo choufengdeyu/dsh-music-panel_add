@@ -29,6 +29,7 @@ import { kugouServiceStatus, refreshKugouAccount, restartKugouService } from '..
 import { createAmllClient } from '../../services/lyrics/amll.js'
 import { pickBestLyricCandidate } from '../../services/lyrics/lyrics-match.js'
 import { classifyOnlineFailure } from '../../services/playback/online-failure.js'
+import { findPreviewReplacement } from '../../services/playback/preview-replacement.js'
 import { buildLyricSourceOrder, isLyricSource } from '../../services/lyrics/lyrics-sources.js'
 import {
   buildLyricSearchQuery,
@@ -730,6 +731,51 @@ export function createOnlineRoutes(deps) {
             status: Number(error?.status) || 0,
             retryAfterMs: Number(error?.retryAfterMs) || 0,
           })
+        }
+      }
+
+      // This one-shot request returns the verified bytes, never a URL/credential or a
+      // replacement under the original provider's cache key. No match means keep the preview.
+      if (pathname === '/online/preview-replacement' && method === 'GET') {
+        const noReplacement = () => { res.writeHead(204, { 'cache-control': 'no-store' }); res.end() }
+        const provider = (params.get('provider') || '').trim()
+        const id = (params.get('id') || '').trim()
+        if (id === '' || provider === ONLINE_FREE_ID || !isOnlineSource(provider)) return noReplacement()
+        const config = await settings.read()
+        const quality = config.onlineQuality || 'high'
+        // Only a recently resolved stream can trigger the normal alternate platform APIs.
+        // The client may report actual duration after the original bytes are fully read;
+        // this handles a provider returning a fragment without marking it as a preview.
+        const original = streamUrlCache.get(streamUrlKey(provider, id, quality))
+        const expected = Number(params.get('durationSec'))
+        const observed = Number(params.get('observedSec'))
+        const fragment = observed >= 1 && observed < expected * 0.75 && expected - observed >= 8
+        if (!original || Date.now() - original.at >= STREAM_URL_TTL_MS ||
+            (original.stream.preview !== true && !fragment)) return noReplacement()
+        const controller = new AbortController()
+        const abort = () => controller.abort()
+        res.once?.('close', abort)
+        try {
+          const audio = await findPreviewReplacement({
+            provider,
+            song: { title: params.get('title'), artist: params.get('artist'), album: params.get('album'), durationSec: params.get('durationSec') },
+            quality,
+            omni,
+            contextFor: async (source) => ({ cookie: await sourceCookie(source), session: await sourceSession(source) }),
+            headersFor: (source) => ({ 'User-Agent': ONLINE_UA, Referer: onlineReferer(source) }),
+            signal: controller.signal,
+          })
+          if (controller.signal.aborted) return
+          if (audio === null) return noReplacement()
+          res.writeHead(200, {
+            'content-type': audio.mime,
+            'content-length': String(audio.bytes.length),
+            'cache-control': 'no-store',
+          })
+          res.end(audio.bytes)
+          return
+        } finally {
+          res.removeListener?.('close', abort)
         }
       }
 
