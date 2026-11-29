@@ -47,6 +47,8 @@ const GD_SOURCES = ['joox', 'tidal', 'netease']
 const SEARCH_LIMIT = 30
 const HOT_CHART_ID = '3778678'
 const HOT_CHART_LIMIT = 30
+const RECOMMENDED_LIMIT = 30
+const PLAYLIST_LIMIT = 100
 
 const audioHosts = {
   netease: /^m(?:\d{1,3}c?)?\.music\.126\.net$/,
@@ -97,6 +99,27 @@ function requireSongId(value) {
 }
 
 const text = (value) => typeof value === 'string' ? value : ''
+
+// 公开歌单卡只认数字 id；封面也不代理（匿名源不转外链图片）。
+// 生产方（recommendedCollections）与消费方（playlistSongsPage）都用这里的 id。
+function collectionId(value) {
+  const id = songId(value)
+  return id === '' ? null : id
+}
+
+function mapCollection(row) {
+  const id = collectionId(row?.id)
+  const name = text(row?.name).trim()
+  if (id === null || name === '') return null
+  return {
+    provider: ONLINE_FREE_ID,
+    id,
+    name,
+    coverUrl: '',
+    trackCount: Number.isSafeInteger(row?.trackCount) && row.trackCount >= 0 ? row.trackCount : 0,
+    playCount: Number.isSafeInteger(row?.playCount) && row.playCount >= 0 ? row.playCount : 0,
+  }
+}
 
 function mapSong(row) {
   const id = songId(row?.id)
@@ -259,7 +282,7 @@ export function createOnlineFreeSource({ fetchFn = (...args) => globalThis.fetch
     id: ONLINE_FREE_ID,
     kind: 'online',
     displayName: 'Online Free',
-    capabilities: capabilities({ search: true, playback: true, lyrics: true }),
+    capabilities: capabilities({ search: true, playback: true, lyrics: true, recommendations: true, playlistSongs: true }),
     requiresAccount: false,
     loginMethods: [],
     qualityLevels: [],
@@ -283,6 +306,53 @@ export function createOnlineFreeSource({ fetchFn = (...args) => globalThis.fetch
     async search(query, page, ctx) {
       const { results, ...paging } = await searchPage(query, ctx, page)
       return { songs: results, ...paging }
+    },
+    // 网易云的公开推荐歌单接口：匿名、只读，响应 result[] 含 id/name/playCount。
+    // 与 Folia `neteaseProvider.getRecommendedCollections` 走同一上游端点。
+    async recommendedCollections(_ctx, size) {
+      const limit = Number.isFinite(size) ? Math.max(1, Math.min(RECOMMENDED_LIMIT, Math.trunc(size))) : RECOMMENDED_LIMIT
+      const body = await netease('/personalized', { limit })
+      const rows = Array.isArray(body?.result) ? body.result : []
+      const seen = new Set()
+      const collections = []
+      for (const row of rows) {
+        const collection = mapCollection(row)
+        if (collection && !seen.has(collection.id)) {
+          seen.add(collection.id)
+          collections.push(collection)
+          if (collections.length === limit) break
+        }
+      }
+      return collections
+    },
+    // 推荐歌单点开后读歌曲：同一套网易云数字 id，歌行仍归属 onlineFree，
+    // 因此取流/歌词继续走本源的匿名解析器，不会串到登录源。
+    async playlistSongsPage(rawId, _ctx, page) {
+      const id = collectionId(rawId)
+      if (id === null) throw new MusicError('Online Free: invalid playlist ID', { code: 'invalid-response' })
+      const limit = Math.max(1, Math.min(PLAYLIST_LIMIT, Math.trunc(Number(page?.limit) || PLAYLIST_LIMIT)))
+      const offset = Math.max(0, Math.trunc(Number(page?.offset) || 0))
+      const body = await netease('/api/playlist/detail', { id, limit, offset })
+      const detail = body.result || {}
+      const rows = Array.isArray(detail.tracks) ? detail.tracks : []
+      const songs = []
+      const seen = new Set()
+      for (const row of rows) {
+        const song = row && mapSong(row)
+        if (song && !seen.has(song.id)) {
+          seen.add(song.id)
+          songs.push(song)
+        }
+      }
+      const trackCount = Number.isSafeInteger(detail.trackCount) && detail.trackCount >= 0 ? detail.trackCount : songs.length
+      return {
+        name: text(detail.name).trim(),
+        cover: '',
+        trackCount,
+        songs,
+        hasMore: offset + songs.length < trackCount,
+        nextOffset: offset + songs.length,
+      }
     },
     stream,
     async lyric(rawId) {
