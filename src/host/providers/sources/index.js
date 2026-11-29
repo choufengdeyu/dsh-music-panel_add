@@ -15,6 +15,7 @@ import { createRegistry } from './registry.js'
 import { configureBodianFolia, createBodianFoliaSource } from './bodian-folia/index.js'
 import { configureKugouFolia } from './kugou-folia/instance.js'
 import { configureNeteaseFolia, createNeteaseFoliaSource } from './netease-folia/index.js'
+import { createOnlineFreeSource } from './online-free.js'
 import { configureQqFolia, createQqFoliaSource } from './qq-folia/index.js'
 import { configureQishuiFolia, createQishuiFoliaSource } from './qishui-folia/index.js'
 
@@ -188,6 +189,7 @@ export const omni = createOmni(registry)
 /** Idempotent: re-registering replaces the entry rather than duplicating it. */
 export function registerOnlineSources() {
   for (const spec of ONLINE_SPECS) registry.register(createOnlineAdapter(spec))
+  registry.register(createOnlineFreeSource())
   return registry.list().filter((source) => source.kind === 'online')
 }
 

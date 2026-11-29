@@ -97,6 +97,7 @@ function p3SourceLoginMode(source) {
 function p3SourceStatus(source) {
   if (source === 'local') return t('p3.statusLocal')
   var info = p3SourceInfo(source)
+  if (source === 'onlineFree') return t('online.noAccount')
   if (info.configured === false) return t('p3.statusUnconfigured')
   if (info.loggedIn === true) return t('p3.statusOnline')
   return t('p3.statusOffline')
@@ -804,6 +805,7 @@ function P3Row(props) {
   var like = likeStateOf(track, props.favoriteSet)
   var artistNames = trackArtistNames(track)
   var album = track.album || ''
+  var songOnly = track.onlineProvider === 'onlineFree'
   return h(
     'div',
     {
@@ -855,7 +857,7 @@ function P3Row(props) {
         current && props.playing ? h('span', { className: 'mpv3-eq', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')) : null,
       ),
       h('div', { className: 'mpv3-row-sub' },
-        artistNames.length > 0
+        !songOnly && artistNames.length > 0
           ? artistNames.map(function (name, index) {
               return [
                 index > 0 ? h('span', { key: 'sep-' + index, className: 'mpv3-artist-sep' }, ' / ') : null,
@@ -870,7 +872,7 @@ function P3Row(props) {
           : h('span', null, trackArtistOf(track)),
       ),
     ),
-    h('button', {
+    songOnly ? h('span', { className: 'mpv3-row-album', title: album }, album) : h('button', {
       type: 'button',
       className: 'mpv3-row-album mpv3-text-link',
       title: album,

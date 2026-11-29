@@ -1487,6 +1487,32 @@ function SettingsSheet(props) {
       )
     }
 
+    function onlineFreeCard() {
+      return h(
+        'div',
+        { key: 'onlineFree', className: 'mp-online-card' },
+        h('div', { className: 'mp-online-card-head' },
+          h('span', { className: 'mp-online-logo' }, providerLogo('onlineFree', 38)),
+          h('div', { className: 'mp-online-title' },
+            h('div', { className: 'mp-online-name' }, sourceLabelOf('onlineFree')),
+            h('div', { className: 'mp-online-state' }, t('online.noAccount')),
+          ),
+        ),
+        h('div', { className: 'mp-online-body is-out' },
+          h('span', { className: 'mp-online-hint-text' }, t('online.freeHint')),
+          h(Button, {
+            variant: 'primary',
+            icon: 'search',
+            onClick: function () {
+              p3SwitchSource('onlineFree')
+              p3OpenSearch()
+              props.onClose()
+            },
+          }, t('online.openFree')),
+        ),
+      )
+    }
+
     function card(provider) {
       var info = providers[provider] || {}
       // Navidrome signs in with credentials, not a QR code, so it gets its own
@@ -1559,7 +1585,9 @@ function SettingsSheet(props) {
         h('span', { className: 'mp-online-count' }, t('online.loggedCount', { n: logged, total: ids.length })),
       ),
       h(SettingsNowPlayingCard, { key: 'now-playing' }),
-      h('div', { key: 'grid', className: 'mp-online-grid' }, ids.map(card)),
+      h('div', { key: 'grid', className: 'mp-online-grid' },
+        ids.map(card).concat(providers.onlineFree ? [onlineFreeCard()] : []),
+      ),
       h(
         'div',
         { key: 'hint', className: 'mp-online-foot' },

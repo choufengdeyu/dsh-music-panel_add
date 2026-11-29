@@ -117,7 +117,7 @@ function P3TopBar(props) {
         { key: 'login', label: t('p3.login'), icon: 'user' },
         { key: 'accountSettings', label: t('p3.sourceSettings'), icon: 'settings' },
       ]
-  var menuItems = source !== 'local'
+  var menuItems = source !== 'local' && source !== 'onlineFree'
     ? accountItems.concat([{ separator: true, key: 'account-sep' }], sourceItems)
     : sourceItems
 

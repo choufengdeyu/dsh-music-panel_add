@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
   factory: function (require) {
     'use strict'
     var APP_VERSION = "0.49.0"
-    var CLIENT_BUILD = "9bbee0dc5811"
+    var CLIENT_BUILD = "bafa586fc09f"
 
     // ── src/client/app/runtime.js
     /**
@@ -7053,6 +7053,11 @@ window.__ModuleLoader__.load({
         'online.loggedCount': '已登录 {n} / {total}',
         'online.accountHint': '登录后可播放高音质与更多曲目',
         'online.loggedIn': '已登录',
+        'online.providerFree': '在线免费',
+        'online.noAccount': '无需登录',
+        'online.freeHint': '搜索网易云歌曲，通过 pyncmd 和 GD 音乐台尝试播放。部分歌曲可能无音源。',
+        'online.openFree': '前往搜索',
+        'online.freeRecentHint': '在顶栏输入歌名或歌手，按回车开始搜索。',
         'online.platforms': '平台',
         'online.externalOnly': '该平台暂不支持在应用内登录；请使用平台自己的播放器。',
         'online.loggedOut': '未登录',
@@ -7739,6 +7744,11 @@ window.__ModuleLoader__.load({
         'online.loggedCount': '{n} of {total} signed in',
         'online.accountHint': 'Sign in for higher quality and more tracks',
         'online.loggedIn': 'Signed in',
+        'online.providerFree': 'Online Free',
+        'online.noAccount': 'No sign-in needed',
+        'online.freeHint': 'Search NetEase songs and try playback via pyncmd and GD Music. Some songs may be unavailable.',
+        'online.openFree': 'Go to search',
+        'online.freeRecentHint': 'Enter a song or artist in the top bar and press Enter.',
         'online.platforms': 'Platforms',
         'online.externalOnly': 'This platform cannot sign in inside the app; use its own player.',
         'online.loggedOut': 'Signed out',
@@ -176477,6 +176487,7 @@ window.__ModuleLoader__.load({
       if (source === 'qq') return t('online.providerQq')
       if (source === 'kugouLite') return t('online.providerKugouLite')
       if (source === 'navidrome') return t('online.providerNavidrome')
+      if (source === 'onlineFree') return t('online.providerFree')
       if (source === 'qishui') return t('online.providerQishui')
       if (source === 'bodian') return t('online.providerBodian')
       if (source !== 'local') {
@@ -181432,6 +181443,7 @@ window.__ModuleLoader__.load({
 
     async function loadMyPlaylists(provider) {
       var target = provider || onlineStore.get().provider
+      if (target === 'onlineFree') return
       var token = (playlistLoadToken += 1)
       var snapshot = onlineStore.get()
       var keep = snapshot.playlistsProvider === target && (snapshot.playlists || []).length > 0
@@ -191720,6 +191732,32 @@ window.__ModuleLoader__.load({
           )
         }
 
+        function onlineFreeCard() {
+          return h(
+            'div',
+            { key: 'onlineFree', className: 'mp-online-card' },
+            h('div', { className: 'mp-online-card-head' },
+              h('span', { className: 'mp-online-logo' }, providerLogo('onlineFree', 38)),
+              h('div', { className: 'mp-online-title' },
+                h('div', { className: 'mp-online-name' }, sourceLabelOf('onlineFree')),
+                h('div', { className: 'mp-online-state' }, t('online.noAccount')),
+              ),
+            ),
+            h('div', { className: 'mp-online-body is-out' },
+              h('span', { className: 'mp-online-hint-text' }, t('online.freeHint')),
+              h(Button, {
+                variant: 'primary',
+                icon: 'search',
+                onClick: function () {
+                  p3SwitchSource('onlineFree')
+                  p3OpenSearch()
+                  props.onClose()
+                },
+              }, t('online.openFree')),
+            ),
+          )
+        }
+
         function card(provider) {
           var info = providers[provider] || {}
           // Navidrome signs in with credentials, not a QR code, so it gets its own
@@ -191792,7 +191830,9 @@ window.__ModuleLoader__.load({
             h('span', { className: 'mp-online-count' }, t('online.loggedCount', { n: logged, total: ids.length })),
           ),
           h(SettingsNowPlayingCard, { key: 'now-playing' }),
-          h('div', { key: 'grid', className: 'mp-online-grid' }, ids.map(card)),
+          h('div', { key: 'grid', className: 'mp-online-grid' },
+            ids.map(card).concat(providers.onlineFree ? [onlineFreeCard()] : []),
+          ),
           h(
             'div',
             { key: 'hint', className: 'mp-online-foot' },
@@ -195100,6 +195140,7 @@ window.__ModuleLoader__.load({
     function p3SourceStatus(source) {
       if (source === 'local') return t('p3.statusLocal')
       var info = p3SourceInfo(source)
+      if (source === 'onlineFree') return t('online.noAccount')
       if (info.configured === false) return t('p3.statusUnconfigured')
       if (info.loggedIn === true) return t('p3.statusOnline')
       return t('p3.statusOffline')
@@ -195807,6 +195848,7 @@ window.__ModuleLoader__.load({
       var like = likeStateOf(track, props.favoriteSet)
       var artistNames = trackArtistNames(track)
       var album = track.album || ''
+      var songOnly = track.onlineProvider === 'onlineFree'
       return h(
         'div',
         {
@@ -195858,7 +195900,7 @@ window.__ModuleLoader__.load({
             current && props.playing ? h('span', { className: 'mpv3-eq', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')) : null,
           ),
           h('div', { className: 'mpv3-row-sub' },
-            artistNames.length > 0
+            !songOnly && artistNames.length > 0
               ? artistNames.map(function (name, index) {
                   return [
                     index > 0 ? h('span', { key: 'sep-' + index, className: 'mpv3-artist-sep' }, ' / ') : null,
@@ -195873,7 +195915,7 @@ window.__ModuleLoader__.load({
               : h('span', null, trackArtistOf(track)),
           ),
         ),
-        h('button', {
+        songOnly ? h('span', { className: 'mpv3-row-album', title: album }, album) : h('button', {
           type: 'button',
           className: 'mpv3-row-album mpv3-text-link',
           title: album,
@@ -196449,7 +196491,7 @@ window.__ModuleLoader__.load({
 
     function p3FailureEmpty(options) {
       var source = options.source
-      if (source !== 'local' && !p3SourceLoggedIn(source)) {
+      if (source !== 'local' && source !== 'onlineFree' && !p3SourceLoggedIn(source)) {
         return h(P3Empty, {
           icon: 'user',
           title: t('p3.loginRequired'),
@@ -196659,7 +196701,11 @@ window.__ModuleLoader__.load({
         selectedSet: {},
         onRemove: removeRecent,
         resetKey: 'recent:' + props.route.source,
-        empty: h(P3Empty, { icon: 'clock', title: t('p3.noRecent'), hint: t('p3.noRecentHint') }),
+        empty: h(P3Empty, {
+          icon: 'clock',
+          title: t('p3.noRecent'),
+          hint: t(props.route.source === 'onlineFree' ? 'online.freeRecentHint' : 'p3.noRecentHint'),
+        }),
       })
     }
 
@@ -197402,7 +197448,7 @@ window.__ModuleLoader__.load({
       var tracks = local
         ? p3SortLocal(filterTracks(p3LocalTracks(props.library), query), props.prefs)
         : p3OnlineSearchResults()
-      var onlineGroups = local ? null : p3OnlineSearchGroups(tracks, source)
+      var onlineGroups = local || source === 'onlineFree' ? null : p3OnlineSearchGroups(tracks, source)
       var artistList = local ? p3LocalArtists(props.library, props.prefs, query) : (onlineGroups ? onlineGroups.artists : [])
       var bestArtist = p3BestSearchArtist(artistList, query)
       var albums = local ? p3LocalAlbums(props.library, props.prefs, query) : albumState.items
@@ -197842,7 +197888,7 @@ window.__ModuleLoader__.load({
             { key: 'login', label: t('p3.login'), icon: 'user' },
             { key: 'accountSettings', label: t('p3.sourceSettings'), icon: 'settings' },
           ]
-      var menuItems = source !== 'local'
+      var menuItems = source !== 'local' && source !== 'onlineFree'
         ? accountItems.concat([{ separator: true, key: 'account-sep' }], sourceItems)
         : sourceItems
 

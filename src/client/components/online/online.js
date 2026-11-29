@@ -206,6 +206,7 @@ function mergePlaylists(previous, incoming) {
 
 async function loadMyPlaylists(provider) {
   var target = provider || onlineStore.get().provider
+  if (target === 'onlineFree') return
   var token = (playlistLoadToken += 1)
   var snapshot = onlineStore.get()
   var keep = snapshot.playlistsProvider === target && (snapshot.playlists || []).length > 0

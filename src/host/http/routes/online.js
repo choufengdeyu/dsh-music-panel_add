@@ -18,6 +18,8 @@ import { isAllowedCoverUrl } from '../url-safety.js'
 import { readTrackMeta } from '../../services/media/meta.js'
 import { createCacheWriter } from '../../services/media/cache-writer.js'
 import { omni } from '../../providers/sources/index.js'
+import { isAllowedOnlineFreeAudioUrl, isOnlineFreeAudioType, ONLINE_FREE_ID, sniffOnlineFreeAudio } from '../../providers/sources/online-free.js'
+import { MusicError } from '../../services/core/errors.js'
 import { resolveLegacyStream } from '../../providers/index.js'
 import * as ND from '../../providers/navidrome.js'
 import { createFoliaLoginBridge } from '../../providers/login/folia-session.js'
@@ -100,16 +102,23 @@ async function sniffFileAudioMime(file) {
 }
 
 /** Read only the first chunk so the container can be sniffed before headers go out. */
-async function peekFirstChunk(body) {
+async function peekFirstChunk(body, minBytes = 1) {
   if (body === null || typeof body.getReader !== 'function') return null
   const reader = body.getReader()
   try {
-    const first = await reader.read()
-    if (first.done) {
+    const chunks = []
+    let length = 0
+    do {
+      const { done, value } = await reader.read()
+      if (done) break
+      chunks.push(Buffer.from(value))
+      length += value.length
+    } while (length < minBytes)
+    if (chunks.length === 0) {
       try { reader.releaseLock() } catch (error) {}
       return null
     }
-    return { first: Buffer.from(first.value), reader }
+    return { first: chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, length), reader }
   } catch (error) {
     try { reader.releaseLock() } catch (releaseError) {}
     return null
@@ -303,16 +312,28 @@ export function createOnlineRoutes(deps) {
     })
   }
 
+  // The anonymous source never opens a provider-store slot, even through a
+  // route that will reject an unsupported capability later.
+  const sourceCookie = (provider) => provider === ONLINE_FREE_ID || providerStore === undefined ? '' : providerStore.cookie(provider)
+  const sourceSession = (provider) => provider === ONLINE_FREE_ID || providerStore === undefined ? {} : providerStore.session(provider)
+
+  function requireSafeOnlineFreeStream(provider, stream) {
+    if (provider === ONLINE_FREE_ID && !isAllowedOnlineFreeAudioUrl(stream?.url)) {
+      throw new MusicError('Online Free: no trusted audio link was found', { code: 'not-playable' })
+    }
+  }
+
   /** 解决一次取流（不转发字节），供「播放前问一次」的 /online/stream-info 使用。 */
   async function resolveStreamInfo(provider, id, quality) {
-    const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
-    const session = providerStore === undefined ? {} : await providerStore.session(provider)
+    const cookie = await sourceCookie(provider)
+    const session = await sourceSession(provider)
     const key = streamUrlKey(provider, id, quality)
     const cached = streamUrlCache.get(key)
     if (cached !== undefined && Date.now() - cached.at < STREAM_URL_TTL_MS && cached.stream.url !== '') {
       return cached.stream
     }
     const stream = await omni.stream(provider, id, { cookie, session }, quality)
+    requireSafeOnlineFreeStream(provider, stream)
     if (stream !== null && stream.url !== '') streamUrlCache.set(key, { stream, at: Date.now() })
     return stream
   }
@@ -322,7 +343,7 @@ export function createOnlineRoutes(deps) {
    * `anyQuality` is set (the "no URL at all" fallback). Returns false when nothing is served.
    */
   async function serveCachedAudio(req, res, provider, id, options = {}) {
-    if (mediaCache === undefined) return false
+    if (provider === ONLINE_FREE_ID || mediaCache === undefined) return false
     if (cacheWriter !== null && cacheWriter.isDistrusted(provider, id)) return false
     const quality = typeof options.quality === 'string' && options.quality !== '' ? options.quality : ''
     const cached = await mediaCache.lookup(provider, id)
@@ -603,11 +624,11 @@ export function createOnlineRoutes(deps) {
         }
         try {
           var page = Math.max(1, Number(params.get('page')) || 1)
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
+          const cookie = await sourceCookie(provider)
           // Navidrome carries its server + token in the session rather than a
           // cookie, so search needs it too — without this the provider resolves
           // an empty server and every Navidrome search fails.
-          const session = providerStore === undefined ? {} : await providerStore.session(provider)
+          const session = await sourceSession(provider)
           if (kind !== 'song') {
             const paged = await omni.searchCollections(provider, kind, query, { cookie, session }, page)
             return sendJson(res, 200, {
@@ -655,8 +676,8 @@ export function createOnlineRoutes(deps) {
         }
         if (artist === '') return fail(res, 400, 'NO_ARTIST', '缺少歌手名')
         try {
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
-          const session = providerStore === undefined ? {} : await providerStore.session(provider)
+          const cookie = await sourceCookie(provider)
+          const session = await sourceSession(provider)
           const result = await omni.artistSongs(provider, artist, { cookie, session, artistId, page })
           // Sources that still answer one array (Bodian, Qishui) are one-shot lists.
           const songs = Array.isArray(result) ? result : (result && Array.isArray(result.songs) ? result.songs : [])
@@ -690,7 +711,8 @@ export function createOnlineRoutes(deps) {
           ? requestedQuality
           : config.onlineQuality || 'high'
         try {
-          const stream = await resolveStreamInfo(provider, id, quality)
+          const stream = await resolveStreamInfo(provider, id, provider === ONLINE_FREE_ID ? '' : quality)
+          if (provider === ONLINE_FREE_ID) return sendJson(res, 200, { ok: true })
           return sendJson(res, 200, {
             ok: true,
             preview: stream !== null && stream.preview === true,
@@ -727,7 +749,8 @@ export function createOnlineRoutes(deps) {
         const quality = ['standard', 'high', 'lossless', 'hires'].includes(requestedQuality)
           ? requestedQuality
           : config.onlineQuality || 'high'
-        const legacyStreamRequest = params.get('legacy') === '1'
+        const anonymous = provider === ONLINE_FREE_ID
+        const legacyStreamRequest = !anonymous && params.get('legacy') === '1'
         try {
           // 1) A copy written after a full play (Folia's rule) plays before the platform is
           // asked, as long as it was fetched at the quality the option now asks for.
@@ -736,14 +759,16 @@ export function createOnlineRoutes(deps) {
           // 2) Miss: resolve the CDN URL and stream it through. Nothing is written here: a
           // song is cached only after /online/played says it was heard to its end.
 
-          let cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
-          let session = providerStore === undefined ? {} : await providerStore.session(provider)
+          let cookie = await sourceCookie(provider)
+          let session = await sourceSession(provider)
           // 酷狗的设备身份归移植源的桥（dfid/mid 都在它的会话里），这里不再补 session。
           // Provider lookups occasionally fail on a transient network hiccup:
           // retry once before surfacing the error.
           let stream = null
-          const resolvedKey = streamUrlKey(provider, id, quality)
-          if (!legacyStreamRequest) {
+          const resolvedKey = streamUrlKey(provider, id, anonymous ? '' : quality)
+          if (anonymous) {
+            stream = await resolveStreamInfo(provider, id, '')
+          } else if (!legacyStreamRequest) {
             const cachedStream = streamUrlCache.get(resolvedKey)
             if (cachedStream !== undefined && Date.now() - cachedStream.at < STREAM_URL_TTL_MS && cachedStream.stream.url !== '') {
               stream = cachedStream.stream
@@ -787,9 +812,8 @@ export function createOnlineRoutes(deps) {
               },
             })
           }
-          const controller = new AbortController()
-          const timer = setTimeout(() => controller.abort(), 15000)
-          const upstreamHeaders = {
+          requireSafeOnlineFreeStream(provider, stream)
+          const upstreamHeaders = anonymous ? {} : {
             'User-Agent': ONLINE_UA,
             Referer: onlineReferer(provider),
           }
@@ -801,26 +825,49 @@ export function createOnlineRoutes(deps) {
           // Chromium treats a 200 answer to a Range request as "not seekable"
           // and restarts playback when the user scrubs (Chromium issue 973357);
           // a proxied 206 is what keeps seeking working.
-          if (hasRange) upstreamHeaders.Range = rangeHeader
+          if (hasRange) {
+            if (anonymous && !/^bytes=(?:\d+-\d*|-\d+)$/.test(rangeHeader)) {
+              return fail(res, 416, 'BAD_RANGE', 'Invalid audio range')
+            }
+            upstreamHeaders.Range = rangeHeader
+          }
+          const controller = new AbortController()
+          const timer = setTimeout(() => controller.abort(), 15000)
           let upstream
           try {
             upstream = await fetch(stream.url, {
-              redirect: 'follow',
+              ...(anonymous ? { credentials: 'omit' } : {}),
+              redirect: anonymous ? 'error' : 'follow',
               signal: controller.signal,
               headers: upstreamHeaders,
             })
           } catch (error) {
             // The platform gave an address but the request failed; a copy of another level
             // still beats silence, as in Folia's `loadOnlineSongAudioSource`.
+            if (anonymous) streamUrlCache.delete(resolvedKey)
             if (await serveCachedAudio(req, res, provider, id, { anyQuality: true })) return
             throw error
           } finally {
             clearTimeout(timer)
           }
           if (upstream.status === 416) {
+            if (anonymous && upstream.body !== null) void upstream.body.cancel().catch(() => {})
             res.writeHead(416, { 'content-range': upstream.headers.get('content-range') || '' })
             res.end()
             return
+          }
+          const seekStart = rangeStartOf(rangeHeader)
+          const anonymousRange = anonymous && upstream.status === 206
+            ? /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(upstream.headers.get('content-range') ?? '')
+            : null
+          if (anonymous && ((upstream.status !== 200 && upstream.status !== 206) || upstream.redirected ||
+              !isOnlineFreeAudioType(upstream.headers.get('content-type')) ||
+              (upstream.status === 206 && (anonymousRange === null || Number(anonymousRange[1]) > Number(anonymousRange[2]) ||
+                Number(anonymousRange[2]) >= Number(anonymousRange[3]) ||
+                ((!hasRange || seekStart !== null) && Number(anonymousRange[1]) !== (seekStart ?? 0)))))) {
+            streamUrlCache.delete(resolvedKey)
+            if (upstream.body !== null) void upstream.body.cancel().catch(() => {})
+            return fail(res, 502, 'UPSTREAM_FAILED', 'Online Free: the CDN did not return audio')
           }
           if (!upstream.ok) {
             streamUrlCache.delete(resolvedKey)
@@ -889,28 +936,42 @@ export function createOnlineRoutes(deps) {
               upstreamStatus: Number(upstream.status) || 0,
             })
           }
-          const seekStart = rangeStartOf(rangeHeader)
-          // A container can only be sniffed from a request that starts at byte 0: a later
-          // range begins mid-file. HEAD carries no body, so it keeps the header-derived type.
-          const canSniff = method === 'GET'
-            && upstream.body !== null
-            && (!hasRange || seekStart === 0)
-          const peeked = canSniff ? await peekFirstChunk(upstream.body) : null
+          // Audio can only be sniffed at byte zero. For a mid-file or too-short
+          // range (e.g. one byte), use the anonymous resolver's verified MIME.
+          const startsAtZero = anonymous
+            ? upstream.status === 200 || Number(anonymousRange?.[1]) === 0
+            : !hasRange || seekStart === 0
+          const needsAudioSniff = startsAtZero && (!anonymous || anonymousRange === null || Number(anonymousRange[2]) >= 11)
+          if (anonymous && hasRange && startsAtZero && seekStart !== 0 && upstream.status === 200) {
+            if (upstream.body !== null) void upstream.body.cancel().catch(() => {})
+            return fail(res, 502, 'UPSTREAM_RANGE_FAILED', 'Online Free: the CDN ignored the requested range')
+          }
+          const canSniff = (anonymous || method === 'GET') && upstream.body !== null && needsAudioSniff
+          const sniffTimer = anonymous && canSniff ? setTimeout(() => controller.abort(), 15000) : null
+          const peeked = canSniff ? await peekFirstChunk(upstream.body, anonymous ? 12 : 1) : null
+          if (sniffTimer !== null) clearTimeout(sniffTimer)
           const firstChunk = peeked === null ? null : peeked.first
           const bodyReader = peeked === null ? null : peeked.reader
-          const sniffedMime = sniffAudioMime(firstChunk)
+          const sniffedMime = anonymous ? sniffOnlineFreeAudio(firstChunk) : sniffAudioMime(firstChunk)
+          if (anonymous && (upstream.body === null || (needsAudioSniff ? sniffedMime === null : !stream.mime))) {
+            streamUrlCache.delete(resolvedKey)
+            if (bodyReader !== null) void bodyReader.cancel().catch(() => {})
+            else if (upstream.body !== null) void upstream.body.cancel().catch(() => {})
+            return fail(res, 502, 'UPSTREAM_FAILED', 'Online Free: the CDN did not return audio')
+          }
           const headers = {
             // Issue #28: the bytes win over a CDN's wrong content-type (NetEase sends FLAC
             // as audio/mpeg at lossless/hires), because the media element trusts the label.
-            'content-type': sniffedMime || onlineAudioMime(upstream.headers.get('content-type'), stream.url, quality),
+            'content-type': sniffedMime || (anonymous ? stream.mime : onlineAudioMime(upstream.headers.get('content-type'), stream.url, quality)),
             'cache-control': 'no-store',
             // We always proxy Range (cache hit serves it locally, a miss is
             // forwarded upstream), so advertise it even when the CDN omits the
             // header. Without this the browser refuses to seek and restarts.
             'accept-ranges': 'bytes',
           }
-          if (stream.preview === true) headers['x-music-preview'] = '1'
-          if (stream.preview === true && Number(stream.clipStartMs) > 0) {
+          if (anonymous) headers['x-content-type-options'] = 'nosniff'
+          if (!anonymous && stream.preview === true) headers['x-music-preview'] = '1'
+          if (!anonymous && stream.preview === true && Number(stream.clipStartMs) > 0) {
             headers['x-music-preview-start-ms'] = String(Math.round(stream.clipStartMs))
           }
           Object.assign(headers, replayGainHeaders(stream.replayGain))
@@ -925,7 +986,8 @@ export function createOnlineRoutes(deps) {
               headers['content-range'] = 'bytes 0-' + (total - 1) + '/' + total
               res.writeHead(206, headers)
               if (method === 'HEAD') {
-                if (upstream.body !== null) upstream.body.cancel().catch(() => {})
+                if (bodyReader !== null) void bodyReader.cancel().catch(() => {})
+                else if (upstream.body !== null) void upstream.body.cancel().catch(() => {})
                 res.end()
                 return
               }
@@ -967,7 +1029,8 @@ export function createOnlineRoutes(deps) {
           if (contentRange !== null) headers['content-range'] = contentRange
           res.writeHead(upstream.status === 206 ? 206 : 200, headers)
           if (method === 'HEAD') {
-            if (upstream.body !== null) upstream.body.cancel().catch(() => {})
+            if (bodyReader !== null) void bodyReader.cancel().catch(() => {})
+            else if (upstream.body !== null) void upstream.body.cancel().catch(() => {})
             res.end()
             return
           }
@@ -975,7 +1038,7 @@ export function createOnlineRoutes(deps) {
           if (!res.writableEnded) res.end()
           // Remember how this stream turned out: /online/played only caches a song whose
           // last stream was the real thing, never a provider-marked preview clip.
-          if (cacheWriter !== null) {
+          if (!anonymous && cacheWriter !== null) {
             cacheWriter.noteStream(provider, id, { preview: stream.preview === true })
           }
           return
@@ -1000,7 +1063,7 @@ export function createOnlineRoutes(deps) {
           return fail(res, 400, 'BAD_REQUEST', '缺少 provider / id')
         }
         try {
-          const cached = mediaCache === undefined ? null : await mediaCache.lookup(provider, id)
+          const cached = provider === ONLINE_FREE_ID || mediaCache === undefined ? null : await mediaCache.lookup(provider, id)
           if (cached === null) {
             return sendJson(res, 200, { ok: true, cached: false })
           }
@@ -1040,7 +1103,7 @@ export function createOnlineRoutes(deps) {
           // A record written before the payload kept word timing can carry matched.wordLevel
           // but only line text. Re-read that same source once, the way Folia repairs an
           // override that has lost its word timeline, instead of degrading to estimated words.
-          if (record !== null
+          if (provider !== ONLINE_FREE_ID && record !== null
             && record.matched !== null
             && record.matched.wordLevel === true
             && payload !== null
@@ -1112,10 +1175,10 @@ export function createOnlineRoutes(deps) {
           if (record !== null && record.lyric !== null && payload !== null) {
             return lyricAnswer('online', { cached: true })
           }
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
+          const cookie = await sourceCookie(provider)
           // Same trap as search: Navidrome keeps its server + token in the
           // session, so the lyric lookup needs it or it resolves nowhere.
-          const session = providerStore === undefined ? {} : await providerStore.session(provider)
+          const session = await sourceSession(provider)
           const lyric = await omni.lyric(provider, id, { cookie, session })
           // Cache the platform lyric with the song record (Folia's `lyric_<key>`). The
           // optional cross-source upgrade is a separate request, after this is on screen.
@@ -1159,6 +1222,7 @@ export function createOnlineRoutes(deps) {
         const provider = (params.get('provider') || '').trim()
         const id = (params.get('id') || '').trim()
         if (!isOnlineSource(provider) || id === '') return fail(res, 400, 'BAD_REQUEST', '缺少 provider / id')
+        if (provider === ONLINE_FREE_ID) return sendJson(res, 200, { ok: true, match: null, persisted: false })
         // Without a title there is nothing to search for, so the answer says nothing about
         // this track: it must not be cached (a miss cached here would hide the real answer
         // for a day once the client had the metadata).
@@ -1309,7 +1373,7 @@ export function createOnlineRoutes(deps) {
         const id = (params.get('id') || '').trim()
         if (provider !== 'navidrome') {
           // A cached copy keeps the provider's gain; a miss has no platform data.
-          const cached = mediaCache === undefined ? null : await mediaCache.lookup(provider, id)
+          const cached = provider === ONLINE_FREE_ID || mediaCache === undefined ? null : await mediaCache.lookup(provider, id)
           const cachedGain = cached && cached.replayGain ? cached.replayGain : null
           return sendJson(res, 200, {
             ok: true,
@@ -1349,7 +1413,7 @@ export function createOnlineRoutes(deps) {
           return fail(res, 400, 'BAD_REQUEST', '缺少 provider / id')
         }
         try {
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
+          const cookie = await sourceCookie(provider)
           const chorus = await omni.chorus(provider, id, { cookie })
           return sendJson(res, 200, { ok: true, chorus })
         } catch (error) {
@@ -1363,9 +1427,10 @@ export function createOnlineRoutes(deps) {
         if (!isOnlineSource(provider) || id === '') {
           return fail(res, 400, 'BAD_REQUEST', '缺少 provider / id')
         }
+        if (provider === ONLINE_FREE_ID) return sendJson(res, 200, { ok: true, quality: '', playable: null })
         try {
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
-          const session = providerStore === undefined ? {} : await providerStore.session(provider)
+          const cookie = await sourceCookie(provider)
+          const session = await sourceSession(provider)
           const config = await settings.read()
           const stream = await omni.stream(provider, id, { cookie, session }, config.onlineQuality || 'high')
           return sendJson(res, 200, { ok: true, quality: stream.quality || '', playable: stream.url !== '' })
@@ -1391,8 +1456,8 @@ export function createOnlineRoutes(deps) {
         }
         if (!allowPlaybackReport()) return sendJson(res, 200, { ok: true, reported: false })
         try {
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
-          const session = providerStore === undefined ? {} : await providerStore.session(provider)
+          const cookie = await sourceCookie(provider)
+          const session = await sourceSession(provider)
           await omni.reportPlayback(provider, {
             id: String(body?.id || ''),
             title: String(body?.title || ''),
@@ -1425,8 +1490,11 @@ export function createOnlineRoutes(deps) {
         if (!isOnlineSource(provider) || ids.length === 0) {
           return fail(res, 400, 'BAD_REQUEST', '缺少 provider / ids')
         }
-        const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
-        const session = providerStore === undefined ? {} : await providerStore.session(provider)
+        // A lookup cannot establish availability or full duration, and a bulk
+        // status check should not fan out into third-party CDN probes.
+        if (provider === ONLINE_FREE_ID) return sendJson(res, 200, { ok: true, playable: {} })
+        const cookie = await sourceCookie(provider)
+        const session = await sourceSession(provider)
         const config = await settings.read()
         const quality = config.onlineQuality || 'standard'
         const playable = {}
@@ -1578,7 +1646,7 @@ export function createOnlineRoutes(deps) {
         }
         const provider = String(body?.provider || '')
         if (!isOnlineSource(provider)) return fail(res, 400, 'BAD_PROVIDER', '未知平台')
-        if (accountReads === undefined) return sendJson(res, 200, { ok: true, account: null })
+        if (provider === ONLINE_FREE_ID || accountReads === undefined) return sendJson(res, 200, { ok: true, account: null })
         try {
           const account = await accountReads.read(provider, 'sync')
           return sendJson(res, 200, { ok: true, account })
@@ -1592,7 +1660,7 @@ export function createOnlineRoutes(deps) {
         if (!isOnlineSource(provider)) return fail(res, 400, 'BAD_PROVIDER', '未知平台')
         return sendJson(res, 200, {
           ok: true,
-          account: accountStore === undefined ? null : await accountStore.get(provider),
+          account: provider === ONLINE_FREE_ID || accountStore === undefined ? null : await accountStore.get(provider),
         })
       }
 
@@ -1716,6 +1784,7 @@ export function createOnlineRoutes(deps) {
         if (!isOnlineSource(provider)) {
           return fail(res, 400, 'BAD_PROVIDER', '未知平台')
         }
+        if (provider === ONLINE_FREE_ID) return sendJson(res, 200, { ok: true })
         // The bridge clears the stored session and drops any pending QR state.
         await login.logout(provider)
         if (accountReads !== undefined) await accountReads.signOut(provider)
@@ -1739,8 +1808,8 @@ export function createOnlineRoutes(deps) {
         const provider = (params.get('provider') || '').trim()
         if (!isOnlineSource(provider)) return fail(res, 400, 'BAD_PROVIDER', '未知平台')
         try {
-          const session = providerStore === undefined ? {} : await providerStore.session(provider)
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
+          const session = await sourceSession(provider)
+          const cookie = await sourceCookie(provider)
           const caps = omni.capabilities(provider)
           if (caps.recommendations !== true) return sendJson(res, 200, { ok: true, provider, songs: [], playlists: [] })
           const [songs, playlists] = await Promise.all([
@@ -1757,8 +1826,8 @@ export function createOnlineRoutes(deps) {
         const provider = (params.get('provider') || '').trim()
         if (!isOnlineSource(provider)) return fail(res, 400, 'BAD_PROVIDER', '未知平台')
         try {
-          const session = providerStore === undefined ? {} : await providerStore.session(provider)
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
+          const session = await sourceSession(provider)
+          const cookie = await sourceCookie(provider)
           const songs = await omni.personalFm(provider, { cookie, session })
           return sendJson(res, 200, { ok: true, provider, songs })
         } catch (error) {
@@ -1770,8 +1839,8 @@ export function createOnlineRoutes(deps) {
         const provider = (params.get('provider') || '').trim()
         if (!isOnlineSource(provider)) return fail(res, 400, 'BAD_PROVIDER', '未知平台')
         try {
-          const session = providerStore === undefined ? {} : await providerStore.session(provider)
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
+          const session = await sourceSession(provider)
+          const cookie = await sourceCookie(provider)
           const page = Math.max(1, Number(params.get('page')) || 1)
           const songs = await omni.cloudSongs(provider, { cookie, session }, page)
           const pageSize = provider === 'netease' ? 200 : 100
@@ -1787,8 +1856,8 @@ export function createOnlineRoutes(deps) {
           return fail(res, 400, 'BAD_PROVIDER', '未知平台')
         }
         try {
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
-          const session = providerStore === undefined ? {} : await providerStore.session(provider)
+          const cookie = await sourceCookie(provider)
+          const session = await sourceSession(provider)
           const size = Number(params.get('size')) || 200
           const offset = Math.max(Number(params.get('offset')) || 0, 0)
           if (provider === 'navidrome' && session.nativeSongs === true && session.password) {
@@ -1823,8 +1892,8 @@ export function createOnlineRoutes(deps) {
           return fail(res, 400, 'BAD_PROVIDER', '未知平台')
         }
         try {
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
-          const session = providerStore === undefined ? {} : await providerStore.session(provider)
+          const cookie = await sourceCookie(provider)
+          const session = await sourceSession(provider)
           const artists = await omni.artists(provider, { cookie, session })
           return sendJson(res, 200, { ok: true, provider, artists })
         } catch (error) {
@@ -1838,8 +1907,8 @@ export function createOnlineRoutes(deps) {
           return fail(res, 400, 'BAD_PROVIDER', '未知平台')
         }
         try {
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
-          const session = providerStore === undefined ? {} : await providerStore.session(provider)
+          const cookie = await sourceCookie(provider)
+          const session = await sourceSession(provider)
           const size = Number(params.get('size')) || 200
           const albums = await omni.albums(provider, { cookie, session }, size)
           return sendJson(res, 200, { ok: true, provider, albums })
@@ -1855,8 +1924,8 @@ export function createOnlineRoutes(deps) {
           return fail(res, 400, 'BAD_PROVIDER', '未知平台')
         }
         try {
-          const session = providerStore === undefined ? {} : await providerStore.session(provider)
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
+          const session = await sourceSession(provider)
+          const cookie = await sourceCookie(provider)
           const result = await omni.artistAlbums(provider, id, { cookie, session })
           return sendJson(res, 200, { ok: true, provider, artist: result.artist, albums: result.albums })
         } catch (error) {
@@ -1870,8 +1939,8 @@ export function createOnlineRoutes(deps) {
           return fail(res, 400, 'BAD_PROVIDER', '未知平台')
         }
         try {
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
-          const session = providerStore === undefined ? {} : await providerStore.session(provider)
+          const cookie = await sourceCookie(provider)
+          const session = await sourceSession(provider)
           const playlists = await omni.myPlaylists(provider, { cookie, session })
           // Folia lists the account's listening ranking among its collections.
           // The Host has no i18n, so the cards carry the Chinese names the rest of
@@ -1925,8 +1994,8 @@ export function createOnlineRoutes(deps) {
           return fail(res, 400, 'BAD_REQUEST', '缺少专辑 id')
         }
         try {
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
-          const session = providerStore === undefined ? {} : await providerStore.session(provider)
+          const cookie = await sourceCookie(provider)
+          const session = await sourceSession(provider)
           const result = await omni.albumSongs(provider, id, { cookie, session }, {
             name: params.get('name') || '',
             album: params.get('album') || '',
@@ -1950,8 +2019,8 @@ export function createOnlineRoutes(deps) {
           return fail(res, 400, 'BAD_REQUEST', '缺少 provider / id')
         }
         try {
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
-          const session = providerStore === undefined ? {} : await providerStore.session(provider)
+          const cookie = await sourceCookie(provider)
+          const session = await sourceSession(provider)
           if (id.startsWith('listening-rank-')) {
             const range = id.split('-')[2] === 'all' ? 'all' : 'week'
             const songs = await omni.listeningRank(provider, range, { cookie, session })
@@ -1997,8 +2066,8 @@ export function createOnlineRoutes(deps) {
           return fail(res, 400, 'BAD_REQUEST', '缺少 provider / id')
         }
         try {
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
-          const session = providerStore === undefined ? {} : await providerStore.session(provider)
+          const cookie = await sourceCookie(provider)
+          const session = await sourceSession(provider)
           const liked = await omni.liked(provider, id, { cookie, session })
           return sendJson(res, 200, { ok: true, liked })
         } catch (error) {
@@ -2012,8 +2081,8 @@ export function createOnlineRoutes(deps) {
           return fail(res, 400, 'BAD_PROVIDER', '未知平台')
         }
         try {
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
-          const session = providerStore === undefined ? {} : await providerStore.session(provider)
+          const cookie = await sourceCookie(provider)
+          const session = await sourceSession(provider)
           const ids = await omni.likedIds(provider, { cookie, session })
           return sendJson(res, 200, { ok: true, ids })
         } catch (error) {
@@ -2036,8 +2105,8 @@ export function createOnlineRoutes(deps) {
         }
         const song = { ...rawSong, id: songId }
         try {
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
-          const session = providerStore === undefined ? {} : await providerStore.session(provider)
+          const cookie = await sourceCookie(provider)
+          const session = await sourceSession(provider)
           await omni.setLiked(provider, song, body?.on === true, { cookie, session })
           return sendJson(res, 200, { ok: true, liked: body?.on === true })
         } catch (error) {
@@ -2061,8 +2130,8 @@ export function createOnlineRoutes(deps) {
         }
         const song = { ...rawSong, id: songId }
         try {
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
-          const session = providerStore === undefined ? {} : await providerStore.session(provider)
+          const cookie = await sourceCookie(provider)
+          const session = await sourceSession(provider)
           await omni.addToPlaylist(provider, song, playlistId, { cookie, session })
           return sendJson(res, 200, { ok: true })
         } catch (error) {
@@ -2078,7 +2147,7 @@ export function createOnlineRoutes(deps) {
           return fail(res, 400, 'BAD_REQUEST', '缺少 provider / type / id')
         }
         try {
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
+          const cookie = await sourceCookie(provider)
           const subscribed = await omni.subscriptionStatus(provider, type, id, { cookie })
           return sendJson(res, 200, { ok: true, subscribed })
         } catch (error) {
@@ -2101,7 +2170,7 @@ export function createOnlineRoutes(deps) {
           return fail(res, 400, 'BAD_REQUEST', '缺少 provider / type / id')
         }
         try {
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
+          const cookie = await sourceCookie(provider)
           await omni.subscribeCollection(provider, type, id, subscribed, { cookie })
           return sendJson(res, 200, { ok: true, subscribed })
         } catch (error) {
@@ -2124,8 +2193,8 @@ export function createOnlineRoutes(deps) {
           return fail(res, 400, 'BAD_REQUEST', '缺少 provider / playlistId / song')
         }
         try {
-          const cookie = providerStore === undefined ? '' : await providerStore.cookie(provider)
-          const session = providerStore === undefined ? {} : await providerStore.session(provider)
+          const cookie = await sourceCookie(provider)
+          const session = await sourceSession(provider)
           await omni.removeFromPlaylist(provider, { ...rawSong, id: songId }, playlistId, { cookie, session })
           return sendJson(res, 200, { ok: true })
         } catch (error) {
@@ -2184,6 +2253,7 @@ export function createOnlineRoutes(deps) {
       if (pathname === '/online/cover' && method === 'GET') {
         const provider = (params.get('provider') || '').trim()
         const id = (params.get('id') || '').trim()
+        if (provider === ONLINE_FREE_ID) return fail(res, 404, 'COVER_FAILED', 'Online Free: cover unavailable')
         const kind = (params.get('kind') || '').trim()
         // Stable resource identity: playlist/album covers use a kind prefix so a playlist
         // never shares a cache entry with a song or another collection id.
@@ -2265,7 +2335,10 @@ export function createOnlineRoutes(deps) {
         if (!isOnlineSource(provider) || id === '') {
           return fail(res, 400, 'BAD_REQUEST', '缺少 provider / id')
         }
-        if (cacheWriter === null) return sendJson(res, 200, { ok: true, stored: false, reason: 'unavailable' })
+        // A resolver hit gives no proof that this asset is a complete track.
+        if (provider === ONLINE_FREE_ID || cacheWriter === null) {
+          return sendJson(res, 200, { ok: true, stored: false, reason: 'unavailable' })
+        }
         const requestedQuality = String(body?.quality || '')
         const quality = ['standard', 'high', 'lossless', 'hires'].includes(requestedQuality)
           ? requestedQuality
@@ -2295,7 +2368,7 @@ export function createOnlineRoutes(deps) {
         }
         // The copy failed to decode: bypass it for the rest of this process, like Folia's
         // session-scoped distrust mark. A successful write clears it.
-        if (cacheWriter !== null) cacheWriter.markDistrusted(provider, id)
+        if (provider !== ONLINE_FREE_ID && cacheWriter !== null) cacheWriter.markDistrusted(provider, id)
         return sendJson(res, 200, { ok: true })
       }
 
@@ -2305,7 +2378,7 @@ export function createOnlineRoutes(deps) {
         if (!isOnlineSource(provider) || id === '') {
           return fail(res, 400, 'BAD_REQUEST', '缺少 provider / id')
         }
-        const cached = mediaCache === undefined ? null : await mediaCache.lookup(provider, id)
+        const cached = provider === ONLINE_FREE_ID || mediaCache === undefined ? null : await mediaCache.lookup(provider, id)
         return sendJson(res, 200, {
           ok: true,
           cached: cached !== null,
@@ -2355,7 +2428,7 @@ export function createOnlineRoutes(deps) {
         // Every registered platform the store knows about is refreshed; the
         // registry is the platform list, not this loop.
         for (const provider of Object.keys(summary)) {
-          if (!registeredIds.has(provider)) continue
+          if (provider === ONLINE_FREE_ID || !registeredIds.has(provider)) continue
           if (summary[provider] && summary[provider].loggedIn === true) {
             const account = accounts[provider]
             if (account?.user) {
@@ -2405,9 +2478,9 @@ export function createOnlineRoutes(deps) {
         const registered = new Set()
         for (const source of onlineSources) {
           registered.add(source.id)
-          const account = accounts[source.id] ?? null
-          const row = summary[source.id] ?? null
-          const storedSignedIn = summary[source.id]?.loggedIn === true
+          const account = source.id === ONLINE_FREE_ID ? null : accounts[source.id] ?? null
+          const row = source.id === ONLINE_FREE_ID ? null : summary[source.id] ?? null
+          const storedSignedIn = row?.loggedIn === true
           // 移植源（Folia）的登录态在它自己的存储里。迁移前写进 sessions.json 的条目还在，
           // 直接信它会把「早已失效的登录」显示成已登录；所以对移植源以它自己的账号为准。
           const liveProfile = source.folia === true && storedSignedIn ? await profileState(source.id) : null
@@ -2423,7 +2496,7 @@ export function createOnlineRoutes(deps) {
               ? { id: String(row.accountId || ''), nickname: row.nickname || '', avatarUrl: row.avatarUrl || '' }
               : null
           merged[source.id] = {
-            ...(summary[source.id] ?? {}),
+            ...(row ?? {}),
             // 登录态本身也以这里算出来的为准：移植源没登录时，旧快照的 loggedIn 不能让界面以为已登录；
             // 同时把旧快照里的昵称/头像/会员信息一并清掉。
             loggedIn: signedIn,

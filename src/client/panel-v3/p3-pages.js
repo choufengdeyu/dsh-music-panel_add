@@ -361,7 +361,7 @@ function p3LoginAction(source) {
 
 function p3FailureEmpty(options) {
   var source = options.source
-  if (source !== 'local' && !p3SourceLoggedIn(source)) {
+  if (source !== 'local' && source !== 'onlineFree' && !p3SourceLoggedIn(source)) {
     return h(P3Empty, {
       icon: 'user',
       title: t('p3.loginRequired'),
@@ -571,7 +571,11 @@ function P3RecentPage(props) {
     selectedSet: {},
     onRemove: removeRecent,
     resetKey: 'recent:' + props.route.source,
-    empty: h(P3Empty, { icon: 'clock', title: t('p3.noRecent'), hint: t('p3.noRecentHint') }),
+    empty: h(P3Empty, {
+      icon: 'clock',
+      title: t('p3.noRecent'),
+      hint: t(props.route.source === 'onlineFree' ? 'online.freeRecentHint' : 'p3.noRecentHint'),
+    }),
   })
 }
 
@@ -1314,7 +1318,7 @@ function P3SearchPage(props) {
   var tracks = local
     ? p3SortLocal(filterTracks(p3LocalTracks(props.library), query), props.prefs)
     : p3OnlineSearchResults()
-  var onlineGroups = local ? null : p3OnlineSearchGroups(tracks, source)
+  var onlineGroups = local || source === 'onlineFree' ? null : p3OnlineSearchGroups(tracks, source)
   var artistList = local ? p3LocalArtists(props.library, props.prefs, query) : (onlineGroups ? onlineGroups.artists : [])
   var bestArtist = p3BestSearchArtist(artistList, query)
   var albums = local ? p3LocalAlbums(props.library, props.prefs, query) : albumState.items

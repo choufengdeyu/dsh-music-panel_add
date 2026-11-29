@@ -60,6 +60,7 @@ function sourceLabelOf(source) {
   if (source === 'qq') return t('online.providerQq')
   if (source === 'kugouLite') return t('online.providerKugouLite')
   if (source === 'navidrome') return t('online.providerNavidrome')
+  if (source === 'onlineFree') return t('online.providerFree')
   if (source === 'qishui') return t('online.providerQishui')
   if (source === 'bodian') return t('online.providerBodian')
   if (source !== 'local') {

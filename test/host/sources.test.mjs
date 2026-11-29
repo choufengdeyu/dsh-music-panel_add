@@ -193,10 +193,9 @@ import { ONLINE_SPECS, omni as builtinOmni, registry as builtinRegistry, registe
 {
   resetSources()
   const registered = registerOnlineSources()
-  // 酷狗与 QQ 由各自的 Folia 移植源注册（registerKugouSource / registerQqFoliaSource），不在 ONLINE_SPECS 里。
-  // 网易云、QQ、酷狗都由各自的 Folia 移植源注册（registerNeteaseFoliaSource / registerQqFoliaSource /
-  // registerKugouSource），ONLINE_SPECS 里只剩还走门面工厂的两个。
-  assert.deepEqual(registered.map((source) => source.id), ['kugouLite', 'navidrome'])
+  // 网易云与 QQ 由各自的 Folia 移植源另行注册。在线免费不是网易云账号源。
+  assert.deepEqual(registered.map((source) => source.id), ['kugouLite', 'navidrome', 'onlineFree'])
+  assert.equal(builtinRegistry.get('onlineFree').requiresAccount, false)
   // 网易云的登记在它自己的测试里（netease-folia-source.test.mjs）。
   assert.equal(builtinRegistry.get('netease'), null)
   assert.equal(builtinRegistry.get('navidrome').capabilities.loginPassword, true)
@@ -217,7 +216,7 @@ import { ONLINE_SPECS, omni as builtinOmni, registry as builtinRegistry, registe
   assert.deepEqual(builtinRegistry.get('kugouLite').qualityLevels, ['standard', 'high', 'lossless'])
   assert.deepEqual(builtinRegistry.get('navidrome').qualityLevels, ['original'])
   assert.deepEqual(builtinOmni.loginMethods('navidrome'), ['password'])
-  assert.deepEqual(builtinOmni.summaries().map((s) => s.id), ONLINE_SPECS.map((s) => s.id))
+  assert.deepEqual(builtinOmni.summaries().map((s) => s.id), [...ONLINE_SPECS.map((s) => s.id), 'onlineFree'])
   resetSources()
   assert.deepEqual(builtinRegistry.summaries(), [])
 }

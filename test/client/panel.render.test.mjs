@@ -547,6 +547,46 @@ assert.ok(classesOf(onlineSearch).has('mpv3-search-artist'), 'online search puts
 assert.ok(!classesOf(onlineSearch).has('mpv3-search-kinds'), 'online search has no kind tabs')
 assert.ok(textOf(onlineSearch).includes('Online Song'), 'online song search renders results')
 
+// Online Free is a separate search source, not an extra signed-out account.
+{
+  const onlineFree = { requiresAccount: false, loginMethods: [], capabilities: { search: true, playback: true, lyrics: true } }
+  const netease = { loginMethods: ['qr'], capabilities: { loginQr: true } }
+  internals.p3SwitchSource('local')
+  internals.onlineStore.set({ providers: { netease }, providersPhase: 'ready' })
+  const settings = (onClose) => internals.SettingsSheet({ open: true, initialTab: 'online', onClose })
+  assert.ok(!textOf(settings(() => {})).includes('在线免费'), 'only show the entry for a registered source')
+  internals.onlineStore.set({ providers: { netease, onlineFree } })
+  let closed = false
+  const sheet = settings(() => { closed = true })
+  const cards = nodesWithClass(sheet, 'mp-online-card')
+  assert.equal(cards.length, 2, 'the account card stays alongside the guest card')
+  const guestCard = cards.find((card) => textOf(card).includes('在线免费'))
+  assert.ok(guestCard && textOf(guestCard).includes('无需登录'))
+  let openSearch
+  walk(guestCard, (node) => {
+    if (node.type === 'button' && textOf(node).includes('前往搜索')) openSearch = node.props.onClick
+  })
+  assert.equal(typeof openSearch, 'function')
+  openSearch()
+  assert.equal(closed, true)
+  assert.equal(internals.p3BrowseStore.get().source, 'onlineFree')
+  assert.equal(internals.p3RouteStore.get().page, 'search')
+  assert.deepEqual(internals.p3Tabs('onlineFree'), ['recent'])
+
+  internals.p3RouteStore.set({ query: 'Guest' })
+  internals.onlineStore.set({ provider: 'onlineFree', phase: 'error', error: 'unavailable' })
+  const errorTree = textOf(panel())
+  assert.ok(errorTree.includes('重试'), 'guest search failure offers retry')
+  assert.ok(!errorTree.includes('需要登录'), 'guest search failure does not require sign-in')
+  internals.onlineStore.set({ phase: 'ready', searchTotal: 1, results: [{ provider: 'onlineFree', id: '8', title: 'Guest Song', artist: 'Guest', album: 'Guest Album' }] })
+  const guestSearch = panel()
+  assert.ok(textOf(guestSearch).includes('Guest Song'), 'guest result is rendered')
+  assert.ok(!classesOf(guestSearch).has('mpv3-search-artist'), 'guest search has no artist detail route')
+  assert.ok(!classesOf(guestSearch).has('mpv3-artist-link'), 'guest artists are plain text')
+  assert.equal(nodesWithClass(guestSearch, 'mpv3-row-album')[0].type, 'span', 'guest albums are plain text')
+  internals.p3SwitchSource('local')
+}
+
 internals.p3RouteStore.set({ source: 'local', page: 'songs', filter: null, query: '', history: [], scroll: {} })
 
 // Play the middle track. Folia's queue is the whole queue in order, the playing row marked
