@@ -51,6 +51,8 @@ function p3PageMeta(state, library, online, prefs) {
       : (onlineStore.get().playlists || []).length + ' ' + t('p3.unitPlaylist')
   } else if (page === 'stats') {
     count = ''
+  } else if (page === 'discover') {
+    if (source === 'onlineFree') title = t('online.freeDiscover')
   } else if (page === 'recent') {
     var recent = p3OnlineHistory(source)
     count = recent.length + ' ' + t('p3.unitSong')
@@ -635,8 +637,9 @@ function P3DiscoverPage(props) {
       playlist: playlist,
     }
   })
+  // 匿名「在线免费」源只提供推荐歌单，没有私人 FM，不展示会失败的按钮。
   var actions = h('div', { className: 'mpv3-more' },
-    h(Button, { variant: 'ghost', disabled: fmBusy, onClick: startFm }, fmBusy ? t('p3.loadingMore') : t('p3.personalFm')),
+    source === 'onlineFree' ? null : h(Button, { variant: 'ghost', disabled: fmBusy, onClick: startFm }, fmBusy ? t('p3.loadingMore') : t('p3.personalFm')),
     h(Button, { variant: 'ghost', onClick: function () { setReload(reload + 1) } }, t('page.refresh')),
   )
   var playlistsBlock = playlistItems.length > 0 ? h('div', { className: 'mpv3-discover-playlists' },

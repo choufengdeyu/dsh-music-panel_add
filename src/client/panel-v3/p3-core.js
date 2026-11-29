@@ -110,7 +110,7 @@ function p3Tabs(source) {
     tabs = ['songs', 'albums', 'artists', 'folders', 'favorites', 'playlists', 'stats']
     return tabs
   }
-  if (source === 'onlineFree') return ['songs', 'recent']
+  if (source === 'onlineFree') return ['songs', 'discover', 'recent']
   if (caps.userPlaylists === true) tabs.push('playlists')
   if (caps.recommendations === true) tabs.push('discover')
   tabs.push('recent')
