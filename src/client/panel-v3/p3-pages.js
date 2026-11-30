@@ -1602,6 +1602,7 @@ function P3VideoLinkPage(props) {
   var [cid, setCid] = useState('')
   var [file, setFile] = useState(null)
   var [authorized, setAuthorized] = useState(false)
+  var [onlineAuthorized, setOnlineAuthorized] = useState(false)
   var [track, setTrack] = useState(null)
   var [busy, setBusy] = useState('')
   var [failure, setFailure] = useState('')
@@ -1609,13 +1610,15 @@ function P3VideoLinkPage(props) {
   var pending = useRef(null)
   var fileInput = useRef(null)
   var videoHeading = useRef(null)
-  var readyStatus = useRef(null)
+  var statusRef = useRef(null)
+  var errorRef = useRef(null)
   useEffect(function () {
     if (video && videoHeading.current) videoHeading.current.focus()
   }, [video])
   useEffect(function () {
-    if (track && readyStatus.current) readyStatus.current.focus()
-  }, [track])
+    var target = failure ? errorRef.current : (busy || track || cancelled) ? statusRef.current : null
+    if (target) target.focus()
+  }, [busy, track, cancelled, failure])
   useEffect(function () {
     return function () {
       if (pending.current) pending.current.abort()
@@ -1626,6 +1629,7 @@ function P3VideoLinkPage(props) {
   function resetImport() {
     setFile(null)
     setAuthorized(false)
+    setOnlineAuthorized(false)
     setTrack(null)
     setFailure('')
     setCancelled(false)
@@ -1661,8 +1665,10 @@ function P3VideoLinkPage(props) {
           VIDEO_DURATION_MISMATCH: t('video.durationMismatch'),
           VIDEO_IMPORT_BUSY: t('video.importBusy'),
           VIDEO_AUDIO_TOO_LARGE: t('video.audioTooLarge'),
+          VIDEO_DASH_UNAVAILABLE: t('video.dashUnavailable'),
+          VIDEO_DASH_DOWNLOAD_FAILED: t('video.dashFailed'),
         }[code]
-        setFailure(message || t(phase === 'resolve' ? 'video.resolveFailed' : 'video.importFailed'))
+        setFailure(message || t(phase === 'resolve' ? 'video.resolveFailed' : phase === 'dash' ? 'video.dashFailed' : 'video.importFailed'))
       }
     } finally {
       if (pending.current === request) {
@@ -1694,10 +1700,12 @@ function P3VideoLinkPage(props) {
     setFile(next)
   }
 
-  function cacheAudio() {
-    if (!video || !cid || !file || !authorized || pending.current) return
+  function cacheAudio(online) {
+    if (!video || !cid || pending.current || (online ? !onlineAuthorized : !file || !authorized)) return
     setTrack(null)
-    void run('import', function (signal) { return importVideoLink(video.bvid, cid, file, signal) }, function (body) {
+    void run(online ? 'dash' : 'import', function (signal) {
+      return importVideoLink(video.bvid, cid, online ? null : file, signal)
+    }, function (body) {
       resetImport()
       setTrack(body.track)
     })
@@ -1734,6 +1742,11 @@ function P3VideoLinkPage(props) {
           onChange: function (next) { if (next !== cid) { setCid(next); resetImport() } },
         }),
       ),
+      h('p', { className: 'mpv3-contact-hint' }, t('video.dashHint')),
+      h(KitCheckbox, { checked: onlineAuthorized, label: t('video.dashPermission'), disabled: busy !== '', onChange: setOnlineAuthorized }),
+      h(Button, { variant: 'primary', disabled: !cid || !onlineAuthorized || busy !== '', onClick: function () { cacheAudio(true) } }, t('video.dashCache')),
+    ) : null,
+    video ? h('div', { className: 'mpv3-section' },
       h('p', { className: 'mpv3-contact-hint' }, t('video.fileHint')),
       h('div', { className: 'mpv3-hrow' },
         h(Button, { disabled: busy !== '', onClick: function () { if (fileInput.current) fileInput.current.click() } }, t('video.chooseFile')),
@@ -1741,11 +1754,11 @@ function P3VideoLinkPage(props) {
         h('input', { ref: fileInput, type: 'file', accept: '.mp4,.m4v,.mov', hidden: true, onChange: chooseFile }),
       ),
       file ? h(KitCheckbox, { checked: authorized, label: t('video.permission'), disabled: busy !== '', onChange: setAuthorized }) : null,
-      file ? h(Button, { variant: 'primary', disabled: !cid || !authorized || busy !== '', onClick: cacheAudio }, t('video.cache')) : null,
+      file ? h(Button, { disabled: !cid || !authorized || busy !== '', onClick: function () { cacheAudio(false) } }, t('video.cache')) : null,
     ) : null,
-    failure ? h('p', { className: 'mpv3-contact-hint', role: 'alert' }, failure) : null,
+    failure ? h('p', { className: 'mpv3-contact-hint', ref: errorRef, tabIndex: -1, role: 'alert' }, failure) : null,
     h('div', { className: 'mpv3-hrow' },
-      h('span', { ref: readyStatus, tabIndex: -1, role: 'status' }, busy ? t(busy === 'resolve' ? 'video.resolving' : 'video.importing')
+      h('span', { ref: statusRef, tabIndex: -1, role: 'status' }, busy ? t(busy === 'resolve' ? 'video.resolving' : busy === 'dash' ? 'video.dashImporting' : 'video.importing')
         : track ? t('video.ready', { title: track.title }) : cancelled ? t('video.cancelled')
         : part ? t('video.partResolved', { page: part.page, title: part.title, duration: fmtClock(part.durationSec) }) : null),
       busy ? h(Button, { onClick: cancel }, t('video.cancel')) : null,

@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
   factory: function (require) {
     'use strict'
     var APP_VERSION = "0.49.0"
-    var CLIENT_BUILD = "37c635c3693c"
+    var CLIENT_BUILD = "a3ff919ed4e9"
 
     // ── src/client/app/runtime.js
     /**
@@ -9289,21 +9289,27 @@ window.__ModuleLoader__.load({
         'p3.account': '账号',
         'p3.discover': '推荐',
         'p3.videoLink': '视频链接',
-        'video.intro': '粘贴完整的 B 站 HTTPS BV 视频链接。短链接请先在浏览器打开并复制完整地址。插件不下载视频，请准备已合法取得的对应分 P 文件。',
+        'video.intro': '粘贴完整的 B 站 HTTPS BV 视频链接。短链接请先在浏览器打开并复制完整地址。解析后选择分 P，再在线提取音频或导入本地视频。两种方式都需要在 DSH 主机上安装 FFmpeg。',
         'video.linkLabel': 'B 站视频链接',
         'video.resolve': '解析链接',
         'video.resolving': '正在读取分 P…',
         'video.part': '分 P',
-        'video.fileHint': '请选择对应分 P 的本地 MP4、M4V 或 MOV 文件（最大 128 MiB）。提取音轨需要在 DSH 主机上安装 FFmpeg。',
+        'video.fileHint': '也可以从对应分 P 的本地 MP4、M4V 或 MOV 文件提取（最大 128 MiB）。',
+        'video.dashHint': '直接获取此分 P 的独立音轨，不下载画面。仅用于你有权提取和缓存的内容。',
+        'video.dashPermission': '我有权下载此分 P 的音轨并提取、缓存到本机。',
+        'video.dashCache': '在线提取并缓存音频',
+        'video.dashImporting': '正在获取音轨并转为 MP3，请保持此页打开…',
+        'video.dashUnavailable': '当前分 P 没有可用的独立音轨。可以改用你有权使用的本地视频。',
+        'video.dashFailed': '未能在线获取或缓存完整音轨。请重试，或改用本地视频。',
         'video.chooseFile': '选择本地视频',
         'video.permission': '我有权使用这个本地视频、提取音频并在本机缓存。',
         'video.cache': '提取并缓存音频',
         'video.importing': '正在传入本地视频并提取音轨，请保持此页打开…',
-        'video.ready': '「{title}」已缓存。点击播放，将音频放入当前播放队列。',
+        'video.ready': '「{title}」已缓存。点击播放将开始播放，并用此音频替换当前队列。',
         'video.play': '播放音频',
         'video.cancel': '取消',
         'video.cancelled': '已取消，可重试。',
-        'video.partResolved': '已识别 P{page}：{title}（时长 {duration}）。尚未提取音频，请选择此分 P 的本地视频。',
+        'video.partResolved': '已识别 P{page}：{title}（时长 {duration}）。尚未提取音频。',
         'video.badLink': '请输入完整的 B 站 HTTPS BV 视频链接。',
         'video.partUnavailable': '没有找到链接或当前选择指定的分 P，请核对链接或重新解析。',
         'video.metadataUnavailable': '暂时无法读取 B 站的公开分 P 信息，请稍后重试。',
@@ -9312,7 +9318,7 @@ window.__ModuleLoader__.load({
         'video.emptyFile': '文件为空，请选择对应分 P 的完整视频。',
         'video.largeFile': '文件超过 128 MiB，请换用更小的对应视频文件。',
         'video.fileType': '请选择 MP4、M4V 或 MOV 视频文件。',
-        'video.durationMismatch': '文件音轨时长与所选分 P 不符，请检查选择。',
+        'video.durationMismatch': '音轨时长与所选分 P 不符，请检查选择。',
         'video.importBusy': '主机正在导入另一个视频，请稍后重试。',
         'video.audioTooLarge': '音轨超出缓存限制（32 MiB）。',
         'video.ffmpegMissing': 'DSH 主机找不到 FFmpeg。请安装并加入 PATH，完全退出并重启 DSH 后重试。',
@@ -10490,21 +10496,27 @@ window.__ModuleLoader__.load({
         'p3.account': 'Account',
         'p3.discover': 'Discover',
         'p3.videoLink': 'Video link',
-        'video.intro': 'Paste the full HTTPS link to a Bilibili BV video. Open short links in your browser first and copy the full address. The plugin does not download videos; provide a local copy of the selected part that you obtained lawfully.',
+        'video.intro': 'Paste the full HTTPS link to a Bilibili BV video. Open short links in your browser first and copy the full address. After resolving, select a part to extract audio online or import a local video. Both options require FFmpeg on the DSH host.',
         'video.linkLabel': 'Bilibili video link',
         'video.resolve': 'Resolve link',
         'video.resolving': 'Looking up parts…',
         'video.part': 'Video part',
-        'video.fileHint': 'Choose the matching local MP4, M4V, or MOV file (up to 128 MiB). FFmpeg must be installed on the DSH host to extract audio.',
+        'video.fileHint': 'You can also extract audio from a matching local MP4, M4V, or MOV file (up to 128 MiB).',
+        'video.dashHint': 'Fetches a standalone audio track for this part without downloading video. Use only for content you have permission to extract and cache.',
+        'video.dashPermission': 'I have permission to download, extract, and cache audio from this part.',
+        'video.dashCache': 'Extract and cache online audio',
+        'video.dashImporting': 'Fetching audio and converting it to MP3. Keep this page open…',
+        'video.dashUnavailable': 'This part has no available standalone audio track. You can import a local video you have permission to use.',
+        'video.dashFailed': 'Could not fetch or cache the full audio track. Try again or import a local video.',
         'video.chooseFile': 'Choose local video',
         'video.permission': 'I have permission to use this local video, extract its audio, and cache it locally.',
         'video.cache': 'Extract and cache audio',
         'video.importing': 'Transferring the local video and extracting audio. Keep this page open…',
-        'video.ready': '“{title}” is cached. Click Play audio to put it in the current queue.',
+        'video.ready': '“{title}” is cached. Play audio starts playback and replaces the current queue with this track.',
         'video.play': 'Play audio',
         'video.cancel': 'Cancel',
         'video.cancelled': 'Cancelled. You can try again.',
-        'video.partResolved': 'Found P{page}: {title} (duration: {duration}). No audio has been extracted. Choose the local video for this part.',
+        'video.partResolved': 'Found P{page}: {title} (duration: {duration}). No audio has been extracted.',
         'video.badLink': 'Enter a full HTTPS link to a Bilibili BV video.',
         'video.partUnavailable': 'The requested video part could not be found. Check the link or resolve it again.',
         'video.metadataUnavailable': 'Bilibili’s public part information is temporarily unavailable. Try again shortly.',
@@ -23646,11 +23658,15 @@ window.__ModuleLoader__.load({
     }
 
     async function importVideoLink(bvid, cid, file, signal) {
-      var response = await fetch(API + 'video-link/import?bvid=' + encodeURIComponent(bvid) + '&cid=' + encodeURIComponent(cid), {
+      // A null file explicitly selects the Host's online DASH path, not an upload.
+      var online = file === null
+      var headers = { accept: 'application/json', 'x-music-video-authorized': '1' }
+      if (!online) headers['content-type'] = 'application/octet-stream'
+      var response = await fetch(API + 'video-link/' + (online ? 'dash' : 'import') + '?bvid=' + encodeURIComponent(bvid) + '&cid=' + encodeURIComponent(cid), {
         method: 'POST',
         credentials: 'same-origin',
         signal: signal,
-        headers: { 'content-type': 'application/octet-stream', accept: 'application/json', 'x-music-video-authorized': '1' },
+        headers: headers,
         body: file,
       })
       var body = await response.json().catch(function () { return null })
@@ -198021,6 +198037,7 @@ window.__ModuleLoader__.load({
       var [cid, setCid] = useState('')
       var [file, setFile] = useState(null)
       var [authorized, setAuthorized] = useState(false)
+      var [onlineAuthorized, setOnlineAuthorized] = useState(false)
       var [track, setTrack] = useState(null)
       var [busy, setBusy] = useState('')
       var [failure, setFailure] = useState('')
@@ -198028,13 +198045,15 @@ window.__ModuleLoader__.load({
       var pending = useRef(null)
       var fileInput = useRef(null)
       var videoHeading = useRef(null)
-      var readyStatus = useRef(null)
+      var statusRef = useRef(null)
+      var errorRef = useRef(null)
       useEffect(function () {
         if (video && videoHeading.current) videoHeading.current.focus()
       }, [video])
       useEffect(function () {
-        if (track && readyStatus.current) readyStatus.current.focus()
-      }, [track])
+        var target = failure ? errorRef.current : (busy || track || cancelled) ? statusRef.current : null
+        if (target) target.focus()
+      }, [busy, track, cancelled, failure])
       useEffect(function () {
         return function () {
           if (pending.current) pending.current.abort()
@@ -198045,6 +198064,7 @@ window.__ModuleLoader__.load({
       function resetImport() {
         setFile(null)
         setAuthorized(false)
+        setOnlineAuthorized(false)
         setTrack(null)
         setFailure('')
         setCancelled(false)
@@ -198080,8 +198100,10 @@ window.__ModuleLoader__.load({
               VIDEO_DURATION_MISMATCH: t('video.durationMismatch'),
               VIDEO_IMPORT_BUSY: t('video.importBusy'),
               VIDEO_AUDIO_TOO_LARGE: t('video.audioTooLarge'),
+              VIDEO_DASH_UNAVAILABLE: t('video.dashUnavailable'),
+              VIDEO_DASH_DOWNLOAD_FAILED: t('video.dashFailed'),
             }[code]
-            setFailure(message || t(phase === 'resolve' ? 'video.resolveFailed' : 'video.importFailed'))
+            setFailure(message || t(phase === 'resolve' ? 'video.resolveFailed' : phase === 'dash' ? 'video.dashFailed' : 'video.importFailed'))
           }
         } finally {
           if (pending.current === request) {
@@ -198113,10 +198135,12 @@ window.__ModuleLoader__.load({
         setFile(next)
       }
 
-      function cacheAudio() {
-        if (!video || !cid || !file || !authorized || pending.current) return
+      function cacheAudio(online) {
+        if (!video || !cid || pending.current || (online ? !onlineAuthorized : !file || !authorized)) return
         setTrack(null)
-        void run('import', function (signal) { return importVideoLink(video.bvid, cid, file, signal) }, function (body) {
+        void run(online ? 'dash' : 'import', function (signal) {
+          return importVideoLink(video.bvid, cid, online ? null : file, signal)
+        }, function (body) {
           resetImport()
           setTrack(body.track)
         })
@@ -198153,6 +198177,11 @@ window.__ModuleLoader__.load({
               onChange: function (next) { if (next !== cid) { setCid(next); resetImport() } },
             }),
           ),
+          h('p', { className: 'mpv3-contact-hint' }, t('video.dashHint')),
+          h(KitCheckbox, { checked: onlineAuthorized, label: t('video.dashPermission'), disabled: busy !== '', onChange: setOnlineAuthorized }),
+          h(Button, { variant: 'primary', disabled: !cid || !onlineAuthorized || busy !== '', onClick: function () { cacheAudio(true) } }, t('video.dashCache')),
+        ) : null,
+        video ? h('div', { className: 'mpv3-section' },
           h('p', { className: 'mpv3-contact-hint' }, t('video.fileHint')),
           h('div', { className: 'mpv3-hrow' },
             h(Button, { disabled: busy !== '', onClick: function () { if (fileInput.current) fileInput.current.click() } }, t('video.chooseFile')),
@@ -198160,11 +198189,11 @@ window.__ModuleLoader__.load({
             h('input', { ref: fileInput, type: 'file', accept: '.mp4,.m4v,.mov', hidden: true, onChange: chooseFile }),
           ),
           file ? h(KitCheckbox, { checked: authorized, label: t('video.permission'), disabled: busy !== '', onChange: setAuthorized }) : null,
-          file ? h(Button, { variant: 'primary', disabled: !cid || !authorized || busy !== '', onClick: cacheAudio }, t('video.cache')) : null,
+          file ? h(Button, { disabled: !cid || !authorized || busy !== '', onClick: function () { cacheAudio(false) } }, t('video.cache')) : null,
         ) : null,
-        failure ? h('p', { className: 'mpv3-contact-hint', role: 'alert' }, failure) : null,
+        failure ? h('p', { className: 'mpv3-contact-hint', ref: errorRef, tabIndex: -1, role: 'alert' }, failure) : null,
         h('div', { className: 'mpv3-hrow' },
-          h('span', { ref: readyStatus, tabIndex: -1, role: 'status' }, busy ? t(busy === 'resolve' ? 'video.resolving' : 'video.importing')
+          h('span', { ref: statusRef, tabIndex: -1, role: 'status' }, busy ? t(busy === 'resolve' ? 'video.resolving' : busy === 'dash' ? 'video.dashImporting' : 'video.importing')
             : track ? t('video.ready', { title: track.title }) : cancelled ? t('video.cancelled')
             : part ? t('video.partResolved', { page: part.page, title: part.title, duration: fmtClock(part.durationSec) }) : null),
           busy ? h(Button, { onClick: cancel }, t('video.cancel')) : null,

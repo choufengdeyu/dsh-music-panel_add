@@ -28,6 +28,74 @@ const mp3WithPicture = Buffer.concat([
   Buffer.from([0x41, 0x50, 0x49, 0x43, 0, 0, 0, picture.length, 0, 0]),
   picture, mp3,
 ])
+function atom(type, payload) {
+  const head = Buffer.alloc(8)
+  head.writeUInt32BE(head.length + payload.length)
+  head.write(type, 4)
+  return Buffer.concat([head, payload])
+}
+function dashMp4(handler) {
+  const audioTrack = atom('trak', atom('mdia', atom('hdlr', Buffer.concat([Buffer.alloc(8), Buffer.from(handler)]))))
+  return Buffer.concat([binary, atom('moov', audioTrack), atom('mdat', Buffer.from('test payload'))])
+}
+const audio = dashMp4('soun')
+const dashHost = 'cn-sh-fx-01-01.bilivideo.com'
+const dashMedia = `https://${dashHost}/high.m4s?deadline=999`
+const dashRequests = []
+let dashMode = 'success'
+let upstreamOpened, upstreamClosed
+const upstream = createServer((req, res) => {
+  dashRequests.push({ url: req.url, headers: req.headers })
+  if (req.url.startsWith('/x/player/playurl')) {
+    if (dashMode === 'api-redirect') return res.writeHead(302, { location: '/never' }).end()
+    const rows = [
+      { mimeType: 'audio/mp4', bandwidth: 32, baseUrl: `https://${dashHost}/low.m4s` },
+      { mimeType: 'video/mp4', bandwidth: 999, baseUrl: `https://${dashHost}/video.m4s` },
+      { mime_type: 'audio/mp4', bandwidth: 128, base_url: /^https?:/.test(dashMode) ? dashMode : dashMedia },
+    ]
+    if (dashMode === 'backup') {
+      rows[2].base_url = 'https://unknown.bilivideo.com/unknown.m4s'
+      rows[2].backup_url = ['https://127.0.0.1/private', dashMedia]
+    }
+    const result = { code: dashMode === 'refusal' ? -403 : 0, data: { is_preview: dashMode === 'preview' ? 1 : 0, dash: {
+      audio: dashMode === 'no-audio' ? [rows[1]] : rows,
+      video: [{ mimeType: 'audio/mp4', bandwidth: 12345, baseUrl: `https://${dashHost}/video.m4s` }],
+    } } }
+    if (dashMode === 'metadata-limit') result.excess = 'x'.repeat(512 * 1024)
+    return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result))
+  }
+  if (req.url !== '/high.m4s?deadline=999') return res.writeHead(500).end()
+  if (dashMode === 'cdn-redirect') return res.writeHead(302, { location: '/never' }).end()
+  if (dashMode === 'cdn-refusal') return res.writeHead(403).end()
+  const opts = { 'content-type': 'audio/mp4' }
+  if (dashMode === 'partial') return res.writeHead(206, { ...opts, 'content-range': `bytes 0-${audio.length - 1}/${audio.length}` }).end(audio)
+  if (dashMode === 'range-200') return res.writeHead(200, { ...opts, 'content-range': `bytes 0-${audio.length - 1}/${audio.length}` }).end(audio)
+  if (dashMode === 'declared-limit') return res.writeHead(200, { ...opts, 'content-length': VIDEO_UPLOAD_LIMIT + 1 }).end()
+  if (dashMode === 'wrong-type') return res.writeHead(200, { 'content-type': 'text/html' }).end('<html>upstream error</html>')
+  if (dashMode === 'encoded') return res.writeHead(200, { ...opts, 'content-encoding': 'gzip' }).end(audio)
+  if (dashMode === 'wait') {
+    res.writeHead(200, opts).write(audio)
+    res.on('close', upstreamClosed)
+    upstreamOpened()
+    return
+  }
+  if (dashMode === 'stream-limit') {
+    res.writeHead(200, opts)
+    const chunk = Buffer.alloc(1024 * 1024)
+    const stream = Readable.from(function* () { for (let n = 0; n <= VIDEO_UPLOAD_LIMIT / chunk.length; n++) yield chunk }())
+    res.on('close', () => stream.destroy())
+    return stream.pipe(res)
+  }
+  if (dashMode === 'truncation') {
+    res.writeHead(200, { ...opts, 'content-length': audio.length + 8 }).write(audio)
+    return setImmediate(() => res.destroy())
+  }
+  if (dashMode === 'broken-box') return res.writeHead(200, opts).end(audio.subarray(0, -1))
+  if (dashMode === 'video-box') return res.writeHead(200, opts).end(dashMp4('vide'))
+  res.writeHead(200, { ...opts, 'content-length': audio.length }).end(audio)
+})
+await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve))
+const upstreamOrigin = `http://127.0.0.1:${upstream.address().port}`
 const dir = await mkdtemp(join(tmpdir(), 'music-video-link-'))
 const mediaCache = createMediaCache({ dir: join(dir, 'cache') })
 const playback = createPlayback({ dir })
@@ -82,6 +150,13 @@ const route = createRoutes({
     extractTimeout: 2000, spawnFfmpeg,
     fetcher: async (url, init) => {
       fetches++
+      if (url.pathname === '/x/player/playurl' || url.hostname === dashHost) {
+        assert.equal(init.method, 'GET')
+        assert.equal(init.credentials, 'omit')
+        assert.equal(init.redirect, 'error')
+        assert.equal(url.href, url.hostname === dashHost ? dashMedia : `https://api.bilibili.com/x/player/playurl?bvid=${bvid}&cid=9002&fnval=16`)
+        return fetch(upstreamOrigin + url.pathname + url.search, init)
+      }
       const isPartList = url.pathname === '/x/player/pagelist'
       assert.equal(url.href, `https://api.bilibili.com${isPartList ? '/x/player/pagelist' : '/x/web-interface/view'}?bvid=${bvid}`)
       assert.equal(init.credentials, 'omit')
@@ -253,7 +328,79 @@ try {
   const category = await (await jsonPost('/music/data/clear', { category: 'cache' })).json()
   assert.ok(category.removed.includes('cache') && category.removed.includes(VIDEO_IMPORT_SCRATCH))
   await code(await fetch(origin + trackStream), 404, 'NOT_FOUND')
+
+  metadataMode = 'success'
+  const dashPath = importPath.replace('/import', '/dash')
+  const dash = (path = dashPath, opts = {}) => fetch(origin + path, { method: 'POST', headers: { 'x-music-video-authorized': '1' }, ...opts })
+  const beforeDash = fetches
+  await code(await dash(dashPath, { headers: {} }), 403, 'VIDEO_AUTH_REQUIRED')
+  await code(await dash(dashPath, { headers: { 'x-music-video-authorized': '1', origin: 'http://example.org' } }), 403, 'BAD_ORIGIN')
+  await code(await dash(dashPath, { body: 'unexpected body' }), 400, 'VIDEO_UPLOAD_INVALID')
+  await code(await dash(dashPath + '&cid=9001'), 400, 'BAD_CID')
+  await code(await dash(dashPath.replace(bvid, 'invalid')), 400, 'BAD_BVID')
+  assert.equal(fetches, beforeDash)
+  await code(await dash(dashPath.replace('9002', '9003')), 400, 'BAD_CID')
+  assert.equal(dashRequests.length, 0, 'never request playurl for an unvalidated CID')
+
+  const beforeUnsafe = ffmpegRuns
+  for (const mode of [
+    'api-redirect', 'refusal', 'preview', 'no-audio', 'metadata-limit',
+    'https://127.0.0.1/private', 'https://[::1]/private', `http://${dashHost}/a.m4s`, `https://${dashHost}.example.org/a.m4s`,
+    `https://user@${dashHost}/a.m4s`, `https://${dashHost}:443/a.m4s`, `https://${dashHost}/a.m4s#fragment`,
+    'https://unobserved.bilivideo.com/a.m4s',
+  ]) {
+    dashMode = mode
+    const before = dashRequests.length
+    await code(await dash(), 502, 'VIDEO_DASH_UNAVAILABLE')
+    assert.equal(dashRequests.length, before + 1, `never request media for ${mode}`)
+  }
+  for (const mode of ['cdn-redirect', 'partial', 'range-200', 'declared-limit', 'wrong-type', 'encoded', 'truncation', 'broken-box', 'video-box', 'stream-limit']) {
+    dashMode = mode
+    await code(await dash(), 502, 'VIDEO_DASH_DOWNLOAD_FAILED')
+    assert.deepEqual(await readdir(join(dir, VIDEO_IMPORT_SCRATCH)), [])
+  }
+  dashMode = 'cdn-refusal'
+  await code(await dash(), 502, 'VIDEO_DASH_UNAVAILABLE')
+  assert.equal(ffmpegRuns, beforeUnsafe, 'invalid inputs never reach FFmpeg')
+  assert.ok(dashRequests.every(({ url, headers }) => url !== '/never' && headers.cookie === undefined && headers.authorization === undefined && headers.range === undefined))
+  assert.ok(dashRequests.filter(({ url }) => url.startsWith('/high.m4s')).every(({ headers }) => headers.referer === 'https://www.bilibili.com/'))
+
+  dashMode = 'success'
+  ffmpegMode = 'failure'
+  await code(await dash(), 502, 'VIDEO_DASH_DOWNLOAD_FAILED')
+  assert.deepEqual(await readdir(join(dir, VIDEO_IMPORT_SCRATCH)), [])
+  ffmpegMode = 'unavailable'
+  await code(await dash(), 503, 'FFMPEG_UNAVAILABLE')
+  ffmpegMode = 'success'
+  dashMode = 'backup'
+  const dashResponse = await dash()
+  assert.equal(dashResponse.status, 200)
+  const dashTrack = await dashResponse.json()
+  assert.equal(dashTrack.ok, true)
+  assert.equal(dashTrack.track.cid, '9002')
+  const dashRuns = ffmpegRuns
+  assert.deepEqual(await (await sameUpload(audio)).json(), dashTrack, 'same bytes/CID share local import identity across both paths')
+  assert.equal(ffmpegRuns, dashRuns)
+  assert.equal((await mediaCache.stats()).songs, 1)
+  const dashStream = '/music/stream?path=' + encodeURIComponent(dashTrack.track.path)
+  const dashRange = await fetch(origin + dashStream, { headers: { range: 'bytes=3-9' } })
+  assert.equal(dashRange.status, 206)
+  assert.deepEqual(Buffer.from(await dashRange.arrayBuffer()), mp3.subarray(3, 10))
+
+  dashMode = 'wait'
+  const started = new Promise((resolve) => { upstreamOpened = resolve })
+  const aborted = new Promise((resolve) => { upstreamClosed = resolve })
+  const downloading = dash()
+  await started
+  await code(await sameUpload(), 409, 'VIDEO_IMPORT_BUSY')
+  await code(await dash(), 409, 'VIDEO_IMPORT_BUSY')
+  const dashClear = await (await jsonPost('/music/data/clear', { category: 'cache' })).json()
+  await code(await downloading, 409, 'VIDEO_IMPORT_CLEARED')
+  await aborted
+  assert.ok(dashClear.removed.includes(VIDEO_IMPORT_SCRATCH) && dashClear.removed.includes('cache'))
+  await code(await fetch(origin + dashStream), 404, 'NOT_FOUND')
 } finally {
   await new Promise((resolve) => server.close(resolve))
+  await new Promise((resolve) => upstream.close(resolve))
   await rm(dir, { force: true, recursive: true })
 }

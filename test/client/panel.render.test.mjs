@@ -601,8 +601,70 @@ assert.ok(textOf(onlineSearch).includes('Online Song'), 'online song search rend
   assert.ok(!internals.p3Tabs('netease').includes('videoLink'))
   internals.p3SelectBrowseTab('videoLink')
   assert.equal(internals.p3RouteStore.get().page, 'videoLink')
-  assert.ok(textOf(panel()).includes('插件不下载视频'))
+  assert.ok(textOf(panel()).includes('在线提取音频或导入本地视频'))
   assert.ok(!textOf(panel()).includes('播放音频'), 'playback is unavailable before import')
+
+  {
+    const originalState = testHooks.state
+    const originalFetch = global.fetch
+    const slots = []
+    const requests = []
+    let slot = 0
+    testHooks.state = (initial) => {
+      const index = slot++
+      if (!(index in slots)) slots[index] = initial
+      return [slots[index], (next) => { slots[index] = next }]
+    }
+    global.fetch = async (raw, options) => {
+      const url = new URL(raw, 'http://127.0.0.1')
+      if (url.pathname.endsWith('/video-link/resolve')) {
+        return Response.json({ ok: true, video: { bvid: 'BV1GJ411x7h7', title: '视频', selectedCid: '10', parts: [
+          { cid: '10', page: 1, title: '第一段', durationSec: 10 }, { cid: '20', page: 2, title: '第二段', durationSec: 20 },
+        ] } })
+      }
+      requests.push({ url, options })
+      if (requests.length === 1) return Response.json({ ok: false, error: { code: 'VIDEO_DASH_UNAVAILABLE' } }, { status: 502 })
+      return Response.json({ ok: true, track: { title: '第二段', path: 'bilibili-import:' + 'a'.repeat(32) } })
+    }
+    function videoTree() {
+      slot = 0
+      const page = internals.P3PageSwitch({ route: { source: 'onlineFree', page: 'videoLink' } })
+      return page.type(page.props)
+    }
+    function videoNode(predicate) {
+      let found
+      walk(videoTree(), (node) => { if (predicate(node)) found = node })
+      assert.ok(found, 'expected video page control')
+      return found
+    }
+    const button = (label) => videoNode((node) => node.type.name === 'Button' && node.props.children === label)
+    const check = () => videoNode((node) => node.type.name === 'KitCheckbox').props.onChange(true)
+    const settle = () => new Promise((resolve) => setImmediate(resolve))
+    try {
+      videoNode((node) => node.type.name === 'KitInput').props.onChange('https://www.bilibili.com/video/BV1GJ411x7h7/')
+      button('解析链接').props.onClick()
+      await settle()
+      assert.equal(button('在线提取并缓存音频').props.disabled, true)
+      check()
+      videoNode((node) => node.type.name === 'KitSelect').props.onChange('20')
+      assert.equal(button('在线提取并缓存音频').props.disabled, true, 'a different part requires fresh confirmation')
+      check()
+      button('在线提取并缓存音频').props.onClick()
+      await settle()
+      assert.equal(requests[0].url.pathname.endsWith('/video-link/dash'), true)
+      assert.equal(requests[0].url.searchParams.get('cid'), '20')
+      assert.equal(requests[0].options.body, null, 'online audio does not upload a file')
+      assert.equal(requests[0].options.headers['x-music-video-authorized'], '1')
+      assert.match(videoNode((node) => node.props.role === 'alert').props.children, /没有可用的独立音轨/)
+      button('在线提取并缓存音频').props.onClick()
+      await settle()
+      assert.ok(button('播放音频'))
+      assert.equal(button('在线提取并缓存音频').props.disabled, true)
+    } finally {
+      testHooks.state = originalState
+      global.fetch = originalFetch
+    }
+  }
   internals.p3SelectBrowseTab('songs')
   assert.ok(textOf(panel()).includes('网易云热歌榜'))
   internals.p3SelectBrowseTab('discover')

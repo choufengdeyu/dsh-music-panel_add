@@ -98,11 +98,15 @@ function resolveVideoLink(link, signal) {
 }
 
 async function importVideoLink(bvid, cid, file, signal) {
-  var response = await fetch(API + 'video-link/import?bvid=' + encodeURIComponent(bvid) + '&cid=' + encodeURIComponent(cid), {
+  // A null file explicitly selects the Host's online DASH path, not an upload.
+  var online = file === null
+  var headers = { accept: 'application/json', 'x-music-video-authorized': '1' }
+  if (!online) headers['content-type'] = 'application/octet-stream'
+  var response = await fetch(API + 'video-link/' + (online ? 'dash' : 'import') + '?bvid=' + encodeURIComponent(bvid) + '&cid=' + encodeURIComponent(cid), {
     method: 'POST',
     credentials: 'same-origin',
     signal: signal,
-    headers: { 'content-type': 'application/octet-stream', accept: 'application/json', 'x-music-video-authorized': '1' },
+    headers: headers,
     body: file,
   })
   var body = await response.json().catch(function () { return null })

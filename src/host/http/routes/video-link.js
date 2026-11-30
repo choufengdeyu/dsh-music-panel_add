@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fail, sendJson } from '../http.js'
+import { saveDashAudio } from '../../services/media/video-dash.js'
 import {
   extractVideoAudio, fetchVideoMetadata, parseVideoLink, saveVideoUpload,
   validBvid, validCid, VideoImportError, VIDEO_IMPORT_PROVIDER, VIDEO_IMPORT_SCRATCH, VIDEO_UPLOAD_LIMIT,
@@ -37,16 +38,22 @@ export function createVideoLinkRoutes({ settings, mediaCache, fetcher, spawnFfmp
     return clearing ? null : cached
   }
 
-  async function importTrack(req, res, params) {
+  async function importTrack(req, res, params, dash) {
     if (req.headers['x-music-video-authorized'] !== '1') {
-      throw new VideoImportError(403, 'VIDEO_AUTH_REQUIRED', '请确认有权使用该本地视频文件')
-    }
-    if (req.headers['content-type']?.toLowerCase() !== 'application/octet-stream' || req.headers['content-encoding'] !== undefined) {
-      throw new VideoImportError(415, 'VIDEO_UPLOAD_TYPE', '请以原始二进制方式上传视频文件')
+      throw new VideoImportError(403, 'VIDEO_AUTH_REQUIRED', dash ? '请确认有权提取并缓存该视频的音轨' : '请确认有权使用该本地视频文件')
     }
     const length = req.headers['content-length']
-    if (length !== undefined && Number(length) > VIDEO_UPLOAD_LIMIT) {
-      throw new VideoImportError(413, 'VIDEO_UPLOAD_TOO_LARGE', '视频文件不能超过 128 MiB', { limitBytes: VIDEO_UPLOAD_LIMIT })
+    if (dash) {
+      if ((length !== undefined && length !== '0') || req.headers['transfer-encoding'] !== undefined) {
+        throw new VideoImportError(400, 'VIDEO_UPLOAD_INVALID', '音轨导入请求不能包含正文')
+      }
+    } else {
+      if (req.headers['content-type']?.toLowerCase() !== 'application/octet-stream' || req.headers['content-encoding'] !== undefined) {
+        throw new VideoImportError(415, 'VIDEO_UPLOAD_TYPE', '请以原始二进制方式上传视频文件')
+      }
+      if (length !== undefined && Number(length) > VIDEO_UPLOAD_LIMIT) {
+        throw new VideoImportError(413, 'VIDEO_UPLOAD_TOO_LARGE', '视频文件不能超过 128 MiB', { limitBytes: VIDEO_UPLOAD_LIMIT })
+      }
     }
     const bvid = params.get('bvid')
     const cid = params.get('cid')
@@ -61,7 +68,7 @@ export function createVideoLinkRoutes({ settings, mediaCache, fetcher, spawnFfmp
     const job = { controller, done: new Promise((resolve) => { finish = resolve }) }
     active = job
     const disconnected = () => {
-      if (!res.writableEnded) controller.abort(new VideoImportError(400, 'VIDEO_UPLOAD_INVALID', '上传已断开'))
+      if (!res.writableEnded) controller.abort(new VideoImportError(400, dash ? 'VIDEO_DASH_DOWNLOAD_FAILED' : 'VIDEO_UPLOAD_INVALID', dash ? '音轨导入已断开' : '上传已断开'))
     }
     res.on('close', disconnected)
     req.on('aborted', disconnected)
@@ -69,8 +76,8 @@ export function createVideoLinkRoutes({ settings, mediaCache, fetcher, spawnFfmp
     let temp
     let stored
     const signal = controller.signal
-    const cacheDir = mediaCache.dir()
     try {
+      const cacheDir = mediaCache.dir()
       const video = await fetchVideoMetadata(bvid, { fetcher, signal })
       const part = video.parts.find((item) => item.cid === cid)
       if (!part) throw new VideoImportError(400, 'BAD_CID', '该分集不属于此 BV 视频')
@@ -86,12 +93,22 @@ export function createVideoLinkRoutes({ settings, mediaCache, fetcher, spawnFfmp
       temp = await mkdtemp(join(scratch, 'work-'))
       const input = join(temp, 'video.mp4')
       const output = join(temp, 'audio.mp3')
-      const digest = await saveVideoUpload(req, input, signal)
+      const digest = dash ? await saveDashAudio(bvid, cid, input, { fetcher, signal }) : await saveVideoUpload(req, input, signal)
       signal.throwIfAborted()
       if (mediaCache.dir() !== cacheDir) throw cacheChanged()
       const id = createHash('sha256').update(`${bvid}:${cid}:${digest}`).digest('hex').slice(0, 32)
       const existing = await mediaCache.lookup(VIDEO_IMPORT_PROVIDER, id)
-      const duration = existing?.durationSec ?? await extractVideoAudio(input, output, { signal, spawnFfmpeg, extractTimeout })
+      let duration = existing?.durationSec
+      if (duration === undefined || duration === null) {
+        try {
+          duration = await extractVideoAudio(input, output, { signal, spawnFfmpeg, extractTimeout })
+        } catch (error) {
+          if (dash && error.code === 'VIDEO_EXTRACTION_FAILED') {
+            throw new VideoImportError(502, 'VIDEO_DASH_DOWNLOAD_FAILED', 'Bilibili 音轨无法解码')
+          }
+          throw error
+        }
+      }
       // Duration rejects obvious wrong parts/truncation; it cannot prove identity or rights.
       if (part.durationSec > 0 && Math.abs(duration - part.durationSec) > Math.max(3, Math.min(10, part.durationSec * 0.03))) {
         throw new VideoImportError(422, 'VIDEO_DURATION_MISMATCH', '文件的音轨时长与所选分集不符')
@@ -114,7 +131,7 @@ export function createVideoLinkRoutes({ settings, mediaCache, fetcher, spawnFfmp
     } catch (error) {
       if (stored) await mediaCache.remove(VIDEO_IMPORT_PROVIDER, stored.id).catch(() => {})
       if (error instanceof VideoImportError) throw error
-      throw new VideoImportError(500, 'VIDEO_CACHE_FAILED', '无法保存本地视频导入结果')
+      throw new VideoImportError(500, 'VIDEO_CACHE_FAILED', '无法保存视频导入结果')
     } finally {
       res.off('close', disconnected)
       req.off('aborted', disconnected)
@@ -143,8 +160,8 @@ export function createVideoLinkRoutes({ settings, mediaCache, fetcher, spawnFfmp
         if (!selected) throw new VideoImportError(400, 'BAD_CID', '链接中的分集不存在')
         return sendJson(res, 200, { ok: true, video: { bvid, title, parts, selectedCid: selected.cid } })
       }
-      if (pathname === '/video-link/import' && method === 'POST') {
-        const track = await importTrack(req, res, params)
+      if ((pathname === '/video-link/import' || pathname === '/video-link/dash') && method === 'POST') {
+        const track = await importTrack(req, res, params, pathname === '/video-link/dash')
         return sendJson(res, 200, { ok: true, track })
       }
       return fail(res, 404, 'NOT_FOUND', '接口不存在')
