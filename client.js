@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
   factory: function (require) {
     'use strict'
     var APP_VERSION = "0.49.0"
-    var CLIENT_BUILD = "c052fff50bfc"
+    var CLIENT_BUILD = "a5f053604135"
 
     // ── src/client/app/runtime.js
     /**
@@ -7055,7 +7055,10 @@ window.__ModuleLoader__.load({
         'online.loggedIn': '已登录',
         'online.providerFree': '在线免费',
         'online.noAccount': '无需登录',
-        'online.freeHint': '浏览网易云热歌榜，或按歌名、歌手搜索。部分歌曲可能没有可用音源。',
+        'online.freeHint': '浏览网易云热歌榜和新歌推荐，或同时搜索网易云和 JOOX。部分歌曲可能没有可用音源。',
+        'online.freeDiscover': '网易云新歌推荐',
+        'online.freeDiscoverEmpty': '公开新歌榜单暂无歌曲，可以刷新重试或去搜索。',
+        'online.freeSearchPartial': '{source} 暂不可用，重试可补齐这一页。',
         'online.openFree': '浏览歌曲',
         'online.freeChart': '网易云热歌榜',
         'online.freeRecentHint': '在顶栏输入歌名或歌手，按回车开始搜索。',
@@ -7747,7 +7750,10 @@ window.__ModuleLoader__.load({
         'online.loggedIn': 'Signed in',
         'online.providerFree': 'Online Free',
         'online.noAccount': 'No sign-in needed',
-        'online.freeHint': 'Browse the NetEase hot chart, or search by song or artist. Some tracks may be unavailable.',
+        'online.freeHint': 'Browse NetEase’s hot chart and new-song picks, or search NetEase and JOOX together. Some tracks may be unavailable.',
+        'online.freeDiscover': 'NetEase new-song picks',
+        'online.freeDiscoverEmpty': 'There are no public new-song picks right now. Refresh or try searching.',
+        'online.freeSearchPartial': '{source} is temporarily unavailable. Retry to complete this page.',
         'online.openFree': 'Browse songs',
         'online.freeChart': 'NetEase hot chart',
         'online.freeRecentHint': 'Enter a song or artist in the top bar and press Enter.',
@@ -181385,6 +181391,7 @@ window.__ModuleLoader__.load({
       searchPage: 1,
       searchTotal: 0,
       searchHasMore: false,
+      searchUnavailableProvider: '',
       searchLoadingMore: false,
       error: '',
       playlistsPhase: 'idle',
@@ -181465,6 +181472,7 @@ window.__ModuleLoader__.load({
             searchPage: 1,
             searchTotal: cached.total,
             searchHasMore: cached.hasMore === true,
+            searchUnavailableProvider: '',
             searchLoadingMore: false,
             error: '',
           })
@@ -181482,6 +181490,7 @@ window.__ModuleLoader__.load({
           searchPage: 1,
           searchTotal: 0,
           searchHasMore: false,
+          searchUnavailableProvider: '',
           searchLoadingMore: false,
         })
       }
@@ -181497,29 +181506,27 @@ window.__ModuleLoader__.load({
         )
         if (token !== onlineSearchToken) return
         var incoming = Array.isArray(body.results) ? body.results : []
-        var results = more ? (onlineStore.get().results || []).slice() : []
-        incoming.forEach(function (item) {
-          var path = 'online:' + provider + ':' + item.id
-          if (!results.some(function (existing) { return 'online:' + provider + ':' + existing.id === path })) {
-            results.push(item)
-          }
-        })
+        var previous = more ? (onlineStore.get().results || []) : []
+        var results = onlineSongsUnique(previous.concat(incoming), provider)
+        var total = provider === 'onlineFree' ? results.length : (Number(body.total) || results.length)
+        var unavailable = body.unavailableProvider || ''
         onlineStore.set({
           phase: 'ready',
           results: results,
           searchPage: Number(body.page) || targetPage,
-          searchTotal: Number(body.total) || results.length,
+          searchTotal: total,
           // The Host answers whether another page exists: a one-shot search (KuGou's single
           // capped request, a Subsonic list) has none, and the button must not keep asking.
           searchHasMore: body.hasMore === true,
+          searchUnavailableProvider: unavailable,
           searchLoadingMore: false,
         })
-        if (!more) {
+        if (!more && unavailable === '') {
           if (searchCache.size >= SEARCH_CACHE_LIMIT) searchCache.delete(searchCache.keys().next().value)
           searchCache.set(cacheKey, {
             at: Date.now(),
             results: results.slice(),
-            total: Number(body.total) || results.length,
+            total: total,
             hasMore: body.hasMore === true,
           })
         }
@@ -195284,7 +195291,7 @@ window.__ModuleLoader__.load({
         tabs = ['songs', 'albums', 'artists', 'folders', 'favorites', 'playlists', 'stats']
         return tabs
       }
-      if (source === 'onlineFree') return ['songs', 'recent']
+      if (source === 'onlineFree') return caps.recommendations === true ? ['songs', 'discover', 'recent'] : ['songs', 'recent']
       if (caps.userPlaylists === true) tabs.push('playlists')
       if (caps.recommendations === true) tabs.push('discover')
       tabs.push('recent')
@@ -195490,7 +195497,9 @@ window.__ModuleLoader__.load({
     }
 
     function p3OnlineHistory(source) {
-      var list = onlineHistoryOfProvider(source)
+      var list = source === 'onlineFree'
+        ? onlineStore.get().history.filter(function (item) { return item.provider === 'onlineFree' || item.provider === 'joox' })
+        : onlineHistoryOfProvider(source)
       return p3OnlineTrackList(list)
     }
 
@@ -195980,7 +195989,7 @@ window.__ModuleLoader__.load({
       var like = likeStateOf(track, props.favoriteSet)
       var artistNames = trackArtistNames(track)
       var album = track.album || ''
-      var songOnly = track.onlineProvider === 'onlineFree'
+      var songOnly = track.onlineProvider === 'onlineFree' || track.onlineProvider === 'joox'
       return h(
         'div',
         {
@@ -196003,7 +196012,7 @@ window.__ModuleLoader__.load({
             p3OpenTrackMenu(track, event, props.list, props.onRemove)
           },
           onKeyDown: function (event) {
-            if (event.key === 'Enter') {
+            if (event.key === 'Enter' && event.target === event.currentTarget) {
               event.preventDefault()
               p3PlayTrack(props.list, track)
             }
@@ -196313,6 +196322,8 @@ window.__ModuleLoader__.load({
           : (onlineStore.get().playlists || []).length + ' ' + t('p3.unitPlaylist')
       } else if (page === 'stats') {
         count = ''
+      } else if (page === 'discover' && source === 'onlineFree') {
+        title = t('online.freeDiscover')
       } else if (page === 'recent') {
         var recent = p3OnlineHistory(source)
         count = recent.length + ' ' + t('p3.unitSong')
@@ -196898,7 +196909,9 @@ window.__ModuleLoader__.load({
         }
       })
       var actions = h('div', { className: 'mpv3-more' },
-        h(Button, { variant: 'ghost', disabled: fmBusy, onClick: startFm }, fmBusy ? t('p3.loadingMore') : t('p3.personalFm')),
+        source === 'onlineFree'
+          ? (items.length > 0 ? h(Button, { variant: 'primary', icon: 'play', onClick: function () { p3PlayAll(items) } }, t('page.playAll')) : null)
+          : h(Button, { variant: 'ghost', disabled: fmBusy, onClick: startFm }, fmBusy ? t('p3.loadingMore') : t('p3.personalFm')),
         h(Button, { variant: 'ghost', onClick: function () { setReload(reload + 1) } }, t('page.refresh')),
       )
       var playlistsBlock = playlistItems.length > 0 ? h('div', { className: 'mpv3-discover-playlists' },
@@ -196926,7 +196939,8 @@ window.__ModuleLoader__.load({
       }
       if (items.length === 0 && playlistItems.length === 0) {
         return h(P3GridPage, { route: props.route, library: props.library, online: props.online, prefs: props.prefs },
-          h(P3Empty, { icon: 'music', title: t('p3.discoverEmpty'), hint: t('p3.discoverEmptyHint') }),
+          h(P3Empty, { icon: 'music', title: t('p3.discoverEmpty'), hint: t(source === 'onlineFree' ? 'online.freeDiscoverEmpty' : 'p3.discoverEmptyHint') }),
+          source === 'onlineFree' ? actions : null,
         )
       }
       if (items.length === 0) {
@@ -197697,7 +197711,18 @@ window.__ModuleLoader__.load({
         return h(P3GridPage, { route: route, library: props.library, online: props.online, prefs: props.prefs },
           p3FailureEmpty({ source: source, error: props.online.error, retry: function () { void searchOnline(query) } }))
       }
-      if (resultCount === 0) {
+      var unavailable = source === 'onlineFree' ? props.online.searchUnavailableProvider : ''
+      var partialNotice = unavailable ? h('div', { className: 'mpv3-more' },
+        h('span', { role: 'status' }, t('online.freeSearchPartial', { source: unavailable === 'joox' ? 'JOOX' : t('online.providerNetease') })),
+        h(Button, {
+          variant: 'ghost', disabled: props.online.searchLoadingMore === true,
+          onClick: function () {
+            var page = props.online.searchPage || 1
+            void searchOnline(query, page, page > 1)
+          },
+        }, props.online.searchLoadingMore === true ? t('p3.loadingMore') : t('page.retry')),
+      ) : null
+      if (resultCount === 0 && !partialNotice) {
         return h(P3GridPage, { route: route, library: props.library, online: props.online, prefs: props.prefs },
           h(P3Empty, { icon: 'search', title: t('p3.searchNoResult'), hint: t('p3.searchNoResultHint'), actions: backAction }))
       }
@@ -197756,6 +197781,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'mpv3-scroll' },
         h('div', { className: 'mpv3-scroll-inner is-static' },
           pageHead,
+          partialNotice,
           bestArtist ? h('div', { className: 'mpv3-section' },
             h('div', { className: 'mpv3-section-head' }, h('strong', null, t('v2.artist')), h('span', null, '1')),
             artistRow,
@@ -197768,7 +197794,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'mpv3-section-head' }, h('strong', null, t('v2.songs')), h('span', null, tracks.length)),
             h('div', { className: 'mpv3-plain-list' }, songRows),
           ) : null,
-          !local && props.online.searchHasMore === true ? h('div', { className: 'mpv3-more' },
+          !local && !partialNotice && props.online.searchHasMore === true ? h('div', { className: 'mpv3-more' },
             h(Button, {
               variant: 'ghost',
               disabled: props.online.searchLoadingMore === true,
@@ -197792,7 +197818,7 @@ window.__ModuleLoader__.load({
       if (route.page === 'playlists') return h(P3PlaylistsPage, props)
       if (route.page === 'stats') return h(P3StatsPage, props)
       if (route.page === 'recent') return h(P3RecentPage, props)
-      if (route.page === 'discover') return h(P3DiscoverPage, props)
+      if (route.page === 'discover') return h(P3DiscoverPage, Object.assign({}, props, { key: route.source }))
       if (route.page === 'cloud') return h(P3CloudPage, props)
       if (route.page === 'album') return h(P3AlbumPage, props)
       if (route.page === 'artist') return h(P3ArtistPage, props)

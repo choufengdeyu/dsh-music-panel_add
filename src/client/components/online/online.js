@@ -30,6 +30,7 @@ var onlineStore = createStore({
   searchPage: 1,
   searchTotal: 0,
   searchHasMore: false,
+  searchUnavailableProvider: '',
   searchLoadingMore: false,
   error: '',
   playlistsPhase: 'idle',
@@ -110,6 +111,7 @@ async function searchOnline(text, page, append) {
         searchPage: 1,
         searchTotal: cached.total,
         searchHasMore: cached.hasMore === true,
+        searchUnavailableProvider: '',
         searchLoadingMore: false,
         error: '',
       })
@@ -127,6 +129,7 @@ async function searchOnline(text, page, append) {
       searchPage: 1,
       searchTotal: 0,
       searchHasMore: false,
+      searchUnavailableProvider: '',
       searchLoadingMore: false,
     })
   }
@@ -142,29 +145,27 @@ async function searchOnline(text, page, append) {
     )
     if (token !== onlineSearchToken) return
     var incoming = Array.isArray(body.results) ? body.results : []
-    var results = more ? (onlineStore.get().results || []).slice() : []
-    incoming.forEach(function (item) {
-      var path = 'online:' + provider + ':' + item.id
-      if (!results.some(function (existing) { return 'online:' + provider + ':' + existing.id === path })) {
-        results.push(item)
-      }
-    })
+    var previous = more ? (onlineStore.get().results || []) : []
+    var results = onlineSongsUnique(previous.concat(incoming), provider)
+    var total = provider === 'onlineFree' ? results.length : (Number(body.total) || results.length)
+    var unavailable = body.unavailableProvider || ''
     onlineStore.set({
       phase: 'ready',
       results: results,
       searchPage: Number(body.page) || targetPage,
-      searchTotal: Number(body.total) || results.length,
+      searchTotal: total,
       // The Host answers whether another page exists: a one-shot search (KuGou's single
       // capped request, a Subsonic list) has none, and the button must not keep asking.
       searchHasMore: body.hasMore === true,
+      searchUnavailableProvider: unavailable,
       searchLoadingMore: false,
     })
-    if (!more) {
+    if (!more && unavailable === '') {
       if (searchCache.size >= SEARCH_CACHE_LIMIT) searchCache.delete(searchCache.keys().next().value)
       searchCache.set(cacheKey, {
         at: Date.now(),
         results: results.slice(),
-        total: Number(body.total) || results.length,
+        total: total,
         hasMore: body.hasMore === true,
       })
     }

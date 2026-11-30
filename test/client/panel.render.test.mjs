@@ -566,7 +566,7 @@ assert.ok(textOf(onlineSearch).includes('Online Song'), 'online song search rend
 
 // Online Free is a separate search source, not an extra signed-out account.
 {
-  const onlineFree = { requiresAccount: false, loginMethods: [], capabilities: { search: true, playback: true, lyrics: true } }
+  const onlineFree = { requiresAccount: false, loginMethods: [], capabilities: { search: true, playback: true, lyrics: true, recommendations: true } }
   const netease = { loginMethods: ['qr'], capabilities: { loginQr: true } }
   internals.p3SwitchSource('local')
   internals.onlineStore.set({ providers: { netease }, providersPhase: 'ready' })
@@ -589,17 +589,33 @@ assert.ok(textOf(onlineSearch).includes('Online Song'), 'online song search rend
   assert.equal(closed, true)
   assert.equal(internals.p3BrowseStore.get().source, 'onlineFree')
   assert.equal(internals.p3RouteStore.get().page, 'songs')
-  assert.deepEqual(internals.p3Tabs('onlineFree'), ['songs', 'recent'])
+  assert.deepEqual(internals.p3Tabs('onlineFree'), ['songs', 'discover', 'recent'])
   assert.ok(textOf(panel()).includes('网易云热歌榜'))
+  internals.p3SelectBrowseTab('discover')
+  assert.equal(internals.p3RouteStore.get().page, 'discover')
+  const discover = textOf(panel())
+  assert.ok(discover.includes('网易云新歌推荐'))
+  assert.ok(!discover.includes('私人 FM'))
 
   internals.p3RouteStore.set({ page: 'search', query: 'Guest' })
   internals.onlineStore.set({ provider: 'onlineFree', phase: 'error', error: 'unavailable' })
   const errorTree = textOf(panel())
   assert.ok(errorTree.includes('重试'), 'guest search failure offers retry')
   assert.ok(!errorTree.includes('需要登录'), 'guest search failure does not require sign-in')
-  internals.onlineStore.set({ phase: 'ready', searchTotal: 1, results: [{ provider: 'onlineFree', id: '8', title: 'Guest Song', artist: 'Guest', album: 'Guest Album' }] })
+  internals.onlineStore.set({ phase: 'ready', results: [], searchTotal: 0, searchUnavailableProvider: 'joox', searchHasMore: true })
+  const partial = textOf(panel())
+  assert.ok(partial.includes('JOOX 暂不可用') && partial.includes('重试'), 'an incomplete empty page can be retried')
+  assert.ok(!partial.includes('加载更多'), 'cannot advance past a provider failure')
+  internals.onlineStore.set({ phase: 'ready', searchTotal: 2, searchUnavailableProvider: '', results: [
+    { provider: 'onlineFree', id: '8', title: 'Guest Song', artist: 'Guest', album: 'Guest Album' },
+    { provider: 'joox', id: '8', title: 'JOOX Song', artist: 'Guest' },
+  ] })
   const guestSearch = panel()
   assert.ok(textOf(guestSearch).includes('Guest Song'), 'guest result is rendered')
+  assert.ok(textOf(guestSearch).includes('JOOX Song'), 'mixed JOOX result is rendered')
+  const paths = []
+  walk(expand(guestSearch), (node) => { if (node.props?.['data-path']) paths.push(node.props['data-path']) })
+  assert.ok(paths.includes('online:onlineFree:8') && paths.includes('online:joox:8'), 'same ID keeps two distinct playback identities')
   assert.ok(!classesOf(guestSearch).has('mpv3-search-artist'), 'guest search has no artist detail route')
   assert.ok(!classesOf(guestSearch).has('mpv3-artist-link'), 'guest artists are plain text')
   assert.equal(nodesWithClass(guestSearch, 'mpv3-row-album')[0].type, 'span', 'guest albums are plain text')

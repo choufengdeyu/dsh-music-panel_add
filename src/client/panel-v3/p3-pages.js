@@ -51,6 +51,8 @@ function p3PageMeta(state, library, online, prefs) {
       : (onlineStore.get().playlists || []).length + ' ' + t('p3.unitPlaylist')
   } else if (page === 'stats') {
     count = ''
+  } else if (page === 'discover' && source === 'onlineFree') {
+    title = t('online.freeDiscover')
   } else if (page === 'recent') {
     var recent = p3OnlineHistory(source)
     count = recent.length + ' ' + t('p3.unitSong')
@@ -636,7 +638,9 @@ function P3DiscoverPage(props) {
     }
   })
   var actions = h('div', { className: 'mpv3-more' },
-    h(Button, { variant: 'ghost', disabled: fmBusy, onClick: startFm }, fmBusy ? t('p3.loadingMore') : t('p3.personalFm')),
+    source === 'onlineFree'
+      ? (items.length > 0 ? h(Button, { variant: 'primary', icon: 'play', onClick: function () { p3PlayAll(items) } }, t('page.playAll')) : null)
+      : h(Button, { variant: 'ghost', disabled: fmBusy, onClick: startFm }, fmBusy ? t('p3.loadingMore') : t('p3.personalFm')),
     h(Button, { variant: 'ghost', onClick: function () { setReload(reload + 1) } }, t('page.refresh')),
   )
   var playlistsBlock = playlistItems.length > 0 ? h('div', { className: 'mpv3-discover-playlists' },
@@ -664,7 +668,8 @@ function P3DiscoverPage(props) {
   }
   if (items.length === 0 && playlistItems.length === 0) {
     return h(P3GridPage, { route: props.route, library: props.library, online: props.online, prefs: props.prefs },
-      h(P3Empty, { icon: 'music', title: t('p3.discoverEmpty'), hint: t('p3.discoverEmptyHint') }),
+      h(P3Empty, { icon: 'music', title: t('p3.discoverEmpty'), hint: t(source === 'onlineFree' ? 'online.freeDiscoverEmpty' : 'p3.discoverEmptyHint') }),
+      source === 'onlineFree' ? actions : null,
     )
   }
   if (items.length === 0) {
@@ -1435,7 +1440,18 @@ function P3SearchPage(props) {
     return h(P3GridPage, { route: route, library: props.library, online: props.online, prefs: props.prefs },
       p3FailureEmpty({ source: source, error: props.online.error, retry: function () { void searchOnline(query) } }))
   }
-  if (resultCount === 0) {
+  var unavailable = source === 'onlineFree' ? props.online.searchUnavailableProvider : ''
+  var partialNotice = unavailable ? h('div', { className: 'mpv3-more' },
+    h('span', { role: 'status' }, t('online.freeSearchPartial', { source: unavailable === 'joox' ? 'JOOX' : t('online.providerNetease') })),
+    h(Button, {
+      variant: 'ghost', disabled: props.online.searchLoadingMore === true,
+      onClick: function () {
+        var page = props.online.searchPage || 1
+        void searchOnline(query, page, page > 1)
+      },
+    }, props.online.searchLoadingMore === true ? t('p3.loadingMore') : t('page.retry')),
+  ) : null
+  if (resultCount === 0 && !partialNotice) {
     return h(P3GridPage, { route: route, library: props.library, online: props.online, prefs: props.prefs },
       h(P3Empty, { icon: 'search', title: t('p3.searchNoResult'), hint: t('p3.searchNoResultHint'), actions: backAction }))
   }
@@ -1494,6 +1510,7 @@ function P3SearchPage(props) {
   return h('div', { className: 'mpv3-scroll' },
     h('div', { className: 'mpv3-scroll-inner is-static' },
       pageHead,
+      partialNotice,
       bestArtist ? h('div', { className: 'mpv3-section' },
         h('div', { className: 'mpv3-section-head' }, h('strong', null, t('v2.artist')), h('span', null, '1')),
         artistRow,
@@ -1506,7 +1523,7 @@ function P3SearchPage(props) {
         h('div', { className: 'mpv3-section-head' }, h('strong', null, t('v2.songs')), h('span', null, tracks.length)),
         h('div', { className: 'mpv3-plain-list' }, songRows),
       ) : null,
-      !local && props.online.searchHasMore === true ? h('div', { className: 'mpv3-more' },
+      !local && !partialNotice && props.online.searchHasMore === true ? h('div', { className: 'mpv3-more' },
         h(Button, {
           variant: 'ghost',
           disabled: props.online.searchLoadingMore === true,
@@ -1530,7 +1547,7 @@ function P3PageSwitch(props) {
   if (route.page === 'playlists') return h(P3PlaylistsPage, props)
   if (route.page === 'stats') return h(P3StatsPage, props)
   if (route.page === 'recent') return h(P3RecentPage, props)
-  if (route.page === 'discover') return h(P3DiscoverPage, props)
+  if (route.page === 'discover') return h(P3DiscoverPage, Object.assign({}, props, { key: route.source }))
   if (route.page === 'cloud') return h(P3CloudPage, props)
   if (route.page === 'album') return h(P3AlbumPage, props)
   if (route.page === 'artist') return h(P3ArtistPage, props)

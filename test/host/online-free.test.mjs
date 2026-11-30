@@ -38,7 +38,9 @@ function scripted(steps) {
     const headers = new Headers(options.headers)
     assert.equal(options.credentials, 'omit')
     assert.equal(options.redirect, 'error')
-    for (const key of ['Cookie', 'Authorization', 'Referer']) assert.equal(headers.get(key), null)
+    for (const key of ['Cookie', 'Authorization']) assert.equal(headers.get(key), null)
+    const jooxSearch = url.host === gd && url.searchParams.get('source') === 'joox' && url.searchParams.get('count') === '30'
+    assert.equal(headers.get('Referer'), jooxSearch ? 'https://music.gdstudio.xyz/' : null)
     const call = [url.host, url.pathname, Object.fromEntries(url.searchParams), headers.get('range')]
     calls.push(call)
     assert.ok(steps.length > 0, `unexpected request: ${JSON.stringify(call)}`)
@@ -193,6 +195,49 @@ test('Online Free chart loads anonymously in rank order and returns song-only id
   script.done()
 })
 
+test('Online Free recommendations are public new-song rows; invalid upstream data is retryable', async (t) => {
+  registerOnlineSources()
+  const script = scripted([
+    netease('/api/personalized/newsong', { limit: '12' }, { code: 200, result: [
+      null, { song: track }, { song: track }, { song: { ...track, id: 19, name: 'Another', mp3Url: 'https://invalid.example' } },
+    ] }),
+    netease('/api/personalized/newsong', { limit: '12' }, { code: 200, result: [] }),
+    netease('/api/personalized/newsong', { limit: '12' }, { code: 200 }),
+  ])
+  t.mock.method(globalThis, 'fetch', script.fetchFn)
+  const call = rig()
+  const path = '/online/discover?provider=onlineFree'
+  const found = expectStatus(await call(path), 200)
+  assert.deepEqual(found.songs.map(({ provider, id, title }) => [provider, id, title]), [
+    [anonymous, id, track.name], [anonymous, '19', 'Another'],
+  ])
+  assert.deepEqual(found.playlists, [])
+  assert.ok(!JSON.stringify(found).includes('invalid.example'))
+  assert.deepEqual(expectStatus(await call(path), 200).songs, [])
+  assert.equal(expectStatus(await call(path), 502).error.code, 'DISCOVER_FAILED')
+  script.done()
+})
+
+test('Online Free search returns the healthy source if the other fails, or a retryable error if both fail', async (t) => {
+  registerOnlineSources()
+  const route = rig()
+  const hit = { results: [{ provider: 'joox', id: 'abc+/01==', title: 'Song' }], page: 2, hasMore: true }
+  const search = t.mock.method(omni, 'searchPage', async (source, query, ctx, page) => {
+    assert.equal(query, 'Song')
+    assert.deepEqual(ctx, {})
+    assert.equal(page, 2)
+    if (source === anonymous) throw new Error('unavailable')
+    assert.equal(source, 'joox')
+    return hit
+  })
+  const path = '/online/search?provider=onlineFree&q=Song&page=2'
+  const answer = expectStatus(await route(path), 200)
+  assert.deepEqual([answer.results, answer.hasMore, answer.unavailableProvider], [hit.results, true, anonymous])
+  assert.equal(search.mock.callCount(), 2)
+  search.mock.mockImplementation(async () => { throw new Error('unavailable') })
+  assert.equal(expectStatus(await route(path), 502).error.code, 'SEARCH_FAILED')
+})
+
 test('registered Host search, lyrics, audio and account/cache routes keep a separate anonymous identity', async (t) => {
   registerOnlineSources()
   const call = rig()
@@ -200,6 +245,9 @@ test('registered Host search, lyrics, audio and account/cache routes keep a sepa
     netease('/api/search/get/web', { s: 'First & Light', type: '1', limit: '30', offset: '30' }, {
       code: 200, result: { songs: [track], songCount: 45 },
     }),
+    gdCall({ types: 'search', source: 'joox', name: 'First & Light', count: '30', pages: '2' }, [
+      { id: 'abc+/01==', name: 'JOOX track', artist: ['Alice'] },
+    ]),
     netease('/api/song/lyric', { id, lv: '-1', tv: '-1', rv: '-1' }, lyrics),
     gdUrl('netease', id, '320', { br: 320, url: directCdn }),
     probe(directCdn),
@@ -217,11 +265,14 @@ test('registered Host search, lyrics, audio and account/cache routes keep a sepa
   t.mock.method(globalThis, 'fetch', routeSteps.fetchFn)
   const found = expectStatus(await call('/online/search?provider=onlineFree&q=First%20%26%20Light&page=2'), 200)
   assert.equal(found.provider, anonymous)
-  assert.equal(found.total, 45)
+  assert.equal(found.total, 2)
   assert.equal(found.page, 2)
   assert.equal(found.hasMore, true)
-  assert.deepEqual(found.results.map((row) => [row.provider, row.id, row.title, row.artist, row.durationMs, row.availableQualities]),
-    [[anonymous, id, track.name, 'Alice / Bob', 193123, []]])
+  assert.equal(found.unavailableProvider, '')
+  assert.deepEqual(found.results.map((row) => [row.provider, row.id, row.title, row.artist, row.durationMs, row.availableQualities]), [
+    [anonymous, id, track.name, 'Alice / Bob', 193123, []],
+    ['joox', 'abc+/01==', 'JOOX track', 'Alice', 0, []],
+  ])
   assert.equal(found.results[0].artistsDetail[0].ref, false)
   const lyric = expectStatus(await call(`/online/lyric?provider=onlineFree&id=${id}`), 200)
   assert.deepEqual([lyric.source, lyric.lrc, lyric.translation, lyric.romaji], [anonymous, lyrics.lrc.lyric, lyrics.tlyric.lyric, lyrics.romalrc.lyric])
@@ -229,7 +280,7 @@ test('registered Host search, lyrics, audio and account/cache routes keep a sepa
     { ok: true, match: null, persisted: false })
 
   const row = expectStatus(await call('/online/providers'), 200).providers.onlineFree
-  assert.deepEqual(Object.entries(row.capabilities).filter(([, enabled]) => enabled).map(([what]) => what).sort(), ['lyrics', 'playback', 'search'])
+  assert.deepEqual(Object.entries(row.capabilities).filter(([, enabled]) => enabled).map(([what]) => what).sort(), ['lyrics', 'playback', 'recommendations', 'search'])
   assert.deepEqual([row.displayName, row.status, row.requiresAccount, row.user, row.loginMethods, row.qualityLevels],
     ['Online Free', 'anonymous', false, null, [], []])
   assert.equal(JSON.stringify(row).includes('private'), false)

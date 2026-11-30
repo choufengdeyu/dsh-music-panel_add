@@ -110,7 +110,7 @@ function p3Tabs(source) {
     tabs = ['songs', 'albums', 'artists', 'folders', 'favorites', 'playlists', 'stats']
     return tabs
   }
-  if (source === 'onlineFree') return ['songs', 'recent']
+  if (source === 'onlineFree') return caps.recommendations === true ? ['songs', 'discover', 'recent'] : ['songs', 'recent']
   if (caps.userPlaylists === true) tabs.push('playlists')
   if (caps.recommendations === true) tabs.push('discover')
   tabs.push('recent')
@@ -316,7 +316,9 @@ function p3OnlineTrackList(raw) {
 }
 
 function p3OnlineHistory(source) {
-  var list = onlineHistoryOfProvider(source)
+  var list = source === 'onlineFree'
+    ? onlineStore.get().history.filter(function (item) { return item.provider === 'onlineFree' || item.provider === 'joox' })
+    : onlineHistoryOfProvider(source)
   return p3OnlineTrackList(list)
 }
 
@@ -806,7 +808,7 @@ function P3Row(props) {
   var like = likeStateOf(track, props.favoriteSet)
   var artistNames = trackArtistNames(track)
   var album = track.album || ''
-  var songOnly = track.onlineProvider === 'onlineFree'
+  var songOnly = track.onlineProvider === 'onlineFree' || track.onlineProvider === 'joox'
   return h(
     'div',
     {
@@ -829,7 +831,7 @@ function P3Row(props) {
         p3OpenTrackMenu(track, event, props.list, props.onRemove)
       },
       onKeyDown: function (event) {
-        if (event.key === 'Enter') {
+        if (event.key === 'Enter' && event.target === event.currentTarget) {
           event.preventDefault()
           p3PlayTrack(props.list, track)
         }

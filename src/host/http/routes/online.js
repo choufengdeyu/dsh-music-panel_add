@@ -640,6 +640,23 @@ export function createOnlineRoutes(deps) {
         }
         try {
           var page = Math.max(1, Number(params.get('page')) || 1)
+          if (provider === ONLINE_FREE_ID && kind === 'song') {
+            const sources = [ONLINE_FREE_ID, JOOX_ID]
+            const settled = await Promise.allSettled(sources.map((source) => omni.searchPage(source, query, {}, page)))
+            const pages = settled.flatMap((entry) => entry.status === 'fulfilled' ? [entry.value] : [])
+            if (pages.length === 0) throw settled[0].reason
+            // Interleave in upstream rank order. Track identity belongs to each row's provider.
+            const results = []
+            const rows = Math.max(...pages.map((entry) => entry.results.length))
+            for (let i = 0; i < rows; i++) {
+              for (const entry of pages) if (entry.results[i]) results.push(entry.results[i])
+            }
+            return sendJson(res, 200, {
+              ok: true, provider, query, kind, results, total: results.length,
+              page: pages[0].page, hasMore: pages.some((entry) => entry.hasMore === true),
+              unavailableProvider: sources[settled.findIndex((entry) => entry.status === 'rejected')] || '',
+            })
+          }
           const cookie = await sourceCookie(provider)
           // Navidrome carries its server + token in the session rather than a
           // cookie, so search needs it too — without this the provider resolves
@@ -1869,10 +1886,14 @@ export function createOnlineRoutes(deps) {
         const provider = (params.get('provider') || '').trim()
         if (!isOnlineSource(provider)) return fail(res, 400, 'BAD_PROVIDER', '未知平台')
         try {
-          const session = await sourceSession(provider)
-          const cookie = await sourceCookie(provider)
           const caps = omni.capabilities(provider)
           if (caps.recommendations !== true) return sendJson(res, 200, { ok: true, provider, songs: [], playlists: [] })
+          if (provider === ONLINE_FREE_ID) {
+            const songs = await omni.dailySongs(provider, {})
+            return sendJson(res, 200, { ok: true, provider, songs, playlists: [] })
+          }
+          const session = await sourceSession(provider)
+          const cookie = await sourceCookie(provider)
           const [songs, playlists] = await Promise.all([
             omni.dailySongs(provider, { cookie, session }).catch(() => []),
             omni.recommendedCollections(provider, { cookie, session }, 30).catch(() => []),

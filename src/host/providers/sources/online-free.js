@@ -259,11 +259,26 @@ export function createOnlineFreeSource({ fetchFn = (...args) => globalThis.fetch
     id: ONLINE_FREE_ID,
     kind: 'online',
     displayName: 'Online Free',
-    capabilities: capabilities({ search: true, playback: true, lyrics: true }),
+    capabilities: capabilities({ search: true, playback: true, lyrics: true, recommendations: true }),
     requiresAccount: false,
     loginMethods: [],
     qualityLevels: [],
     searchPage,
+    async dailySongs() {
+      // Public new-song picks, not the account's personalized daily feed.
+      const limit = 12
+      const body = await netease('/api/personalized/newsong', { limit })
+      if (!Array.isArray(body.result)) {
+        throw new MusicError('Online Free: invalid new-song response', { code: 'invalid-response' })
+      }
+      const songs = new Map()
+      for (const entry of body.result) {
+        const song = entry?.song && mapSong(entry.song)
+        if (song && !songs.has(song.id)) songs.set(song.id, song)
+        if (songs.size === limit) break
+      }
+      return [...songs.values()]
+    },
     async songs(_ctx, size) {
       const limit = Number.isFinite(size) ? Math.max(1, Math.min(HOT_CHART_LIMIT, Math.trunc(size))) : HOT_CHART_LIMIT
       // Use the public chart's metadata only. IDs still belong to Online Free,
