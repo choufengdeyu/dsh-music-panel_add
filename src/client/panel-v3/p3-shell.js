@@ -506,7 +506,7 @@ function P3ViewBar(props) {
     tabRow,
     h('div', { className: 'mpv3-grow' }),
     tracks.length > 0 && !(source === 'onlineFree' && route.page === 'playlist') ? h(IconButton, { icon: 'play', size: 16, title: t('page.playAll'), onClick: function () { p3PlayAll(tracks) } }) : null,
-    !(source === 'onlineFree' && active === 'songs') ? h('div', { className: 'mpv3-menu-anchor', ref: sortRef },
+    !(source === 'onlineFree' && (active === 'songs' || active === 'videoLink')) ? h('div', { className: 'mpv3-menu-anchor', ref: sortRef },
       h(IconButton, { icon: 'sort', size: 16, title: t('page.sort'), onClick: function () { setSortOpen(!sortOpen) } }),
       h(P3Menu, { open: sortOpen, anchor: sortRef.current, items: sortItems, align: 'right', onSelect: pickSort, onClose: function () { setSortOpen(false) } }),
     ) : null,

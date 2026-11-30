@@ -779,25 +779,35 @@ function KitSelect(props) {
         if (ref.current && ref.current.contains(event.target)) return
         setOpen(false)
       }
-      function onKey(event) {
-        if (event.key === 'Escape') setOpen(false)
+      if (ref.current) {
+        var target = ref.current.querySelector('[role="option"][aria-selected="true"]:not(:disabled)') ||
+          ref.current.querySelector('[role="option"]:not(:disabled)')
+        if (target) target.focus()
       }
       document.addEventListener('pointerdown', onDown, true)
-      window.addEventListener('keydown', onKey)
-      return function () {
-        document.removeEventListener('pointerdown', onDown, true)
-        window.removeEventListener('keydown', onKey)
-      }
+      return function () { document.removeEventListener('pointerdown', onDown, true) }
     },
     [open],
   )
+
+  function closeFallback(restoreFocus) {
+    setOpen(false)
+    var anchor = restoreFocus && ref.current && ref.current.querySelector('.mp-select')
+    if (anchor) anchor.focus()
+  }
 
   var trigger = h(
     'button',
     {
       type: 'button',
       className: cx('mp-select', open && 'is-open'),
-      'aria-label': props.label || '',
+      'aria-label': [props.label, current && current.label].filter(Boolean).join(' · '),
+      onKeyDown: HostMenu !== null ? undefined : function (event) {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault()
+          setOpen(true)
+        }
+      },
       'aria-haspopup': 'listbox',
       'aria-expanded': open ? 'true' : 'false',
       disabled: props.disabled === true,
@@ -837,12 +847,30 @@ function KitSelect(props) {
   }
   return h(
     'div',
-    { className: 'mp-select-wrap', ref: ref },
+    { className: 'mp-select-wrap', ref: ref, onBlur: function (event) {
+      if (open && !event.currentTarget.contains(event.relatedTarget)) closeFallback(false)
+    } },
     trigger,
     open
       ? h(
           'div',
-          { className: 'mp-select-pop', role: 'listbox', 'aria-label': props.label || '' },
+          { className: 'mp-select-pop', role: 'listbox', 'aria-label': props.label || '', onKeyDown: function (event) {
+            var key = event.key
+            if (key === 'Escape') {
+              event.preventDefault()
+              event.stopPropagation()
+              closeFallback(true)
+              return
+            }
+            if (key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'Home' && key !== 'End') return
+            var enabled = Array.from(event.currentTarget.querySelectorAll('[role="option"]:not(:disabled)'))
+            if (enabled.length === 0) return
+            event.preventDefault()
+            var at = enabled.indexOf(event.target)
+            var next = key === 'Home' ? 0 : key === 'End' ? enabled.length - 1
+              : (at + (key === 'ArrowDown' ? 1 : -1) + enabled.length) % enabled.length
+            enabled[next].focus()
+          } },
           options.map(function (option) {
             var on = String(option.value) === value
             return h(
@@ -852,10 +880,11 @@ function KitSelect(props) {
                 type: 'button',
                 role: 'option',
                 'aria-selected': on ? 'true' : 'false',
+                tabIndex: -1,
                 className: cx('mp-select-item', on && 'is-on'),
                 disabled: option.disabled === true,
                 onClick: function () {
-                  setOpen(false)
+                  closeFallback(true)
                   if (typeof props.onChange === 'function') props.onChange(String(option.value))
                 },
               },

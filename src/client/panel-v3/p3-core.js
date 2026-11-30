@@ -111,7 +111,7 @@ function p3Tabs(source) {
     tabs = ['songs', 'albums', 'artists', 'folders', 'favorites', 'playlists', 'stats']
     return tabs
   }
-  if (source === 'onlineFree') return caps.recommendations === true ? ['songs', 'discover', 'recent'] : ['songs', 'recent']
+  if (source === 'onlineFree') return caps.recommendations === true ? ['songs', 'discover', 'videoLink', 'recent'] : ['songs', 'videoLink', 'recent']
   if (caps.userPlaylists === true) tabs.push('playlists')
   if (caps.recommendations === true) tabs.push('discover')
   tabs.push('recent')
@@ -151,6 +151,7 @@ function p3PageLabel(page) {
     stats: t('v2.stats'),
     recent: t('v2.recent'),
     discover: t('p3.discover'),
+    videoLink: t('p3.videoLink'),
     cloud: t('p3.cloud'),
     album: t('v2.album'),
     artist: t('v2.artist'),
@@ -168,7 +169,7 @@ function p3ParentLabel(page) {
   if (page === 'playlist') return t('v2.playlist')
   if (page === 'search') return t('page.search')
   if (page === 'favorites' || page === 'playlists' || page === 'stats') return t('v2.sectionCollection')
-  if (page === 'recent' || page === 'discover' || page === 'cloud') return t('v2.sectionOnline')
+  if (page === 'recent' || page === 'discover' || page === 'cloud' || page === 'videoLink') return t('v2.sectionOnline')
   return t('v2.sectionLibrary')
 }
 

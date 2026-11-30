@@ -2505,7 +2505,7 @@ export function createOnlineRoutes(deps) {
         if (category === 'lyrics') {
           removed = (await lyricRecords.clear?.()) ?? 0
         } else if (mediaCache !== undefined) {
-          removed = await mediaCache.clear(category)
+          removed = await (deps.clearMediaCache ? deps.clearMediaCache(category) : mediaCache.clear(category))
         }
         return sendJson(res, 200, { ok: true, removed, category })
       }

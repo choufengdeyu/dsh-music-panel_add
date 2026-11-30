@@ -1596,6 +1596,159 @@ function P3SearchPage(props) {
   )
 }
 
+function P3VideoLinkPage(props) {
+  var [link, setLink] = useState('')
+  var [video, setVideo] = useState(null)
+  var [cid, setCid] = useState('')
+  var [file, setFile] = useState(null)
+  var [authorized, setAuthorized] = useState(false)
+  var [track, setTrack] = useState(null)
+  var [busy, setBusy] = useState('')
+  var [failure, setFailure] = useState('')
+  var [cancelled, setCancelled] = useState(false)
+  var pending = useRef(null)
+  var fileInput = useRef(null)
+  var videoHeading = useRef(null)
+  var readyStatus = useRef(null)
+  useEffect(function () {
+    if (video && videoHeading.current) videoHeading.current.focus()
+  }, [video])
+  useEffect(function () {
+    if (track && readyStatus.current) readyStatus.current.focus()
+  }, [track])
+  useEffect(function () {
+    return function () {
+      if (pending.current) pending.current.abort()
+      pending.current = null
+    }
+  }, [])
+
+  function resetImport() {
+    setFile(null)
+    setAuthorized(false)
+    setTrack(null)
+    setFailure('')
+    setCancelled(false)
+  }
+
+  function cancel() {
+    var request = pending.current
+    if (!request) return
+    pending.current = null
+    request.abort()
+    setBusy('')
+    setCancelled(true)
+  }
+
+  async function run(phase, action, onSuccess) {
+    if (pending.current) return
+    var request = new AbortController()
+    pending.current = request
+    setBusy(phase)
+    setFailure('')
+    setCancelled(false)
+    try {
+      var body = await action(request.signal)
+      if (pending.current === request) onSuccess(body)
+    } catch (error) {
+      if (pending.current === request) {
+        var code = error.body && error.body.error && error.body.error.code
+        var message = {
+          FFMPEG_UNAVAILABLE: t('video.ffmpegMissing'),
+          VIDEO_DURATION_MISMATCH: t('video.durationMismatch'),
+          VIDEO_IMPORT_BUSY: t('video.importBusy'),
+          VIDEO_AUDIO_TOO_LARGE: t('video.audioTooLarge'),
+        }[code]
+        setFailure(message || t(phase === 'resolve' ? 'video.resolveFailed' : 'video.importFailed'))
+      }
+    } finally {
+      if (pending.current === request) {
+        pending.current = null
+        setBusy('')
+      }
+    }
+  }
+
+  function resolveLink() {
+    if (pending.current || !link.trim()) return
+    setVideo(null)
+    resetImport()
+    void run('resolve', function (signal) { return resolveVideoLink(link.trim(), signal) }, function (body) {
+      setVideo(body.video)
+      setCid(body.video.selectedCid)
+    })
+  }
+
+  function chooseFile(event) {
+    var next = event.target.files && event.target.files[0]
+    event.target.value = ''
+    if (!next || pending.current) return
+    resetImport()
+    if (!/\.(mp4|m4v|mov)$/i.test(next.name) || next.size <= 0 || next.size > 128 * 1024 * 1024) {
+      setFailure(t(next.size <= 0 ? 'video.emptyFile' : next.size > 128 * 1024 * 1024 ? 'video.largeFile' : 'video.fileType'))
+      return
+    }
+    setFile(next)
+  }
+
+  function cacheAudio() {
+    if (!video || !cid || !file || !authorized || pending.current) return
+    setTrack(null)
+    void run('import', function (signal) { return importVideoLink(video.bvid, cid, file, signal) }, function (body) {
+      resetImport()
+      setTrack(body.track)
+    })
+  }
+
+  return h(P3GridPage, props,
+    h('div', { className: 'mpv3-section' },
+      h('p', { className: 'mpv3-contact-hint' }, t('video.intro')),
+      h('div', { className: 'mpv3-hrow' },
+        h(KitInput, {
+          label: t('video.linkLabel'), placeholder: 'https://www.bilibili.com/video/BV…',
+          value: link, disabled: busy !== '',
+          onChange: function (next) { setLink(next); setVideo(null); resetImport() },
+          onKeyDown: function (event) {
+            if (event.key === 'Enter' && !event.isComposing && !(event.nativeEvent && event.nativeEvent.isComposing)) {
+              event.preventDefault()
+              resolveLink()
+            }
+          },
+        }),
+        h(Button, { variant: 'primary', disabled: !link.trim() || busy !== '', onClick: resolveLink }, t('video.resolve')),
+      ),
+    ),
+    video ? h('div', { className: 'mpv3-section' },
+      h('div', { className: 'mpv3-section-head' }, h('strong', { ref: videoHeading, tabIndex: -1, role: 'heading', 'aria-level': 2 }, video.title)),
+      h('div', { className: 'mpv3-hrow' },
+        h('span', null, t('video.part')),
+        h(KitSelect, {
+          value: cid, label: t('video.part'), disabled: busy !== '',
+          options: video.parts.map(function (part) {
+            return { value: part.cid, label: 'P' + part.page + ' · ' + part.title + ' (' + fmtClock(part.durationSec) + ')' }
+          }),
+          onChange: function (next) { if (next !== cid) { setCid(next); resetImport() } },
+        }),
+      ),
+      h('p', { className: 'mpv3-contact-hint' }, t('video.fileHint')),
+      h('div', { className: 'mpv3-hrow' },
+        h(Button, { disabled: busy !== '', onClick: function () { if (fileInput.current) fileInput.current.click() } }, t('video.chooseFile')),
+        file ? h('span', null, file.name) : null,
+        h('input', { ref: fileInput, type: 'file', accept: '.mp4,.m4v,.mov', hidden: true, onChange: chooseFile }),
+      ),
+      file ? h(KitCheckbox, { checked: authorized, label: t('video.permission'), disabled: busy !== '', onChange: setAuthorized }) : null,
+      file ? h(Button, { variant: 'primary', disabled: !cid || !authorized || busy !== '', onClick: cacheAudio }, t('video.cache')) : null,
+    ) : null,
+    failure ? h('p', { className: 'mpv3-contact-hint', role: 'alert' }, failure) : null,
+    h('div', { className: 'mpv3-hrow' },
+      h('span', { ref: readyStatus, tabIndex: -1, role: 'status' }, busy ? t(busy === 'resolve' ? 'video.resolving' : 'video.importing')
+        : track ? t('video.ready', { title: track.title }) : cancelled ? t('video.cancelled') : null),
+      busy ? h(Button, { onClick: cancel }, t('video.cancel')) : null,
+    ),
+    track ? h(Button, { variant: 'primary', icon: 'play', onClick: function () { p3PlayList([track], 0) } }, t('video.play')) : null,
+  )
+}
+
 function P3PageSwitch(props) {
   var route = props.route
   if (route.page === 'songs') {
@@ -1610,6 +1763,7 @@ function P3PageSwitch(props) {
   if (route.page === 'stats') return h(P3StatsPage, props)
   if (route.page === 'recent') return h(P3RecentPage, props)
   if (route.page === 'discover') return h(P3DiscoverPage, Object.assign({}, props, { key: route.source }))
+  if (route.page === 'videoLink' && route.source === 'onlineFree') return h(P3VideoLinkPage, props)
   if (route.page === 'cloud') return h(P3CloudPage, props)
   if (route.page === 'album') return h(P3AlbumPage, props)
   if (route.page === 'artist') return h(P3ArtistPage, props)

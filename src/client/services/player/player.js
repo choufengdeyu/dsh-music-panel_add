@@ -597,6 +597,11 @@ var mseFallbackToken = -1
         mtime: 0,
       }
     }
+    // Video imports are cached outside library roots and served by /stream.
+    if (typeof entry.path === 'string' && /^bilibili-import:[0-9a-f]{32}$/.test(entry.path)) {
+      return { path: entry.path, title: entry.title || '', artist: entry.artist || '',
+        album: entry.album || '', durationSec: Number(entry.durationSec) || 0, hasCover: false }
+    }
     var local = byPath[entry.path] || null
     if (local !== null && entry.sourcePlaylist && typeof entry.sourcePlaylist === 'object') {
       return Object.assign({}, local, { sourcePlaylist: entry.sourcePlaylist })

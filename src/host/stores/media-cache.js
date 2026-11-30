@@ -19,7 +19,8 @@
  * @module dsh-music-panel/media-cache
  */
 
-import { mkdir, readdir, readFile, rename, rm, stat, unlink, utimes, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { copyFile, mkdir, readdir, readFile, rename, rm, stat, unlink, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeJsonAtomic } from './json-store.js'
 
@@ -104,11 +105,15 @@ export function createMediaCache(options) {
   }
 
   async function prepare() {
-    await mkdir(audioRoot, { recursive: true })
-    await mkdir(coverRoot, { recursive: true })
+    const cache = root
+    const audio = audioRoot
+    const cover = coverRoot
+    const versionPath = versionFile
+    await mkdir(audio, { recursive: true })
+    await mkdir(cover, { recursive: true })
     let version = 0
     try {
-      const saved = JSON.parse(await readFile(versionFile, 'utf8'))
+      const saved = JSON.parse(await readFile(versionPath, 'utf8'))
       version = finite(saved?.v)
     } catch {
       version = 0
@@ -116,8 +121,8 @@ export function createMediaCache(options) {
     if (version < VERSION) {
       // The old layout (cache/online) was written while streaming and keyed covers by URL;
       // neither is what this store keeps, so it starts from an empty cache.
-      await rm(join(root, 'online'), { recursive: true, force: true })
-      await writeJsonAtomic(versionFile, { v: VERSION, at: Date.now() })
+      await rm(join(cache, 'online'), { recursive: true, force: true })
+      await writeJsonAtomic(versionPath, { v: VERSION, at: Date.now() })
     }
     return true
   }
@@ -200,34 +205,60 @@ export function createMediaCache(options) {
     const base = audioBase(entry.provider, entry.id)
     if (base === null) return null
     const buffer = entry.buffer
-    if (!Buffer.isBuffer(buffer) || buffer.length < MIN_CACHEABLE_AUDIO_BYTES) return null
+    // Only host code passes sourceFile, after validating local extraction output.
+    const fromFile = typeof entry.sourceFile === 'string'
+    if (entry.expectedDir !== undefined && root !== entry.expectedDir) return null
     const ext = KNOWN_EXTS.includes(entry.ext) ? entry.ext : extOf(entry.mime)
     const dir = join(audioRoot, safeId(entry.provider))
+    let size
+    if (fromFile) {
+      const info = await stat(entry.sourceFile)
+      if (!info.isFile() || info.size === 0) return null
+      size = info.size
+    } else {
+      if (!Buffer.isBuffer(buffer) || buffer.length < MIN_CACHEABLE_AUDIO_BYTES) return null
+      size = buffer.length
+    }
     await mkdir(dir, { recursive: true })
     const file = base + '.' + ext
-    const temp = file + '.' + process.pid + '.' + Date.now() + '.tmp'
-    await writeFile(temp, buffer)
-    await rm(file, { force: true }).catch(() => {})
-    await rename(temp, file)
-    for (const other of KNOWN_EXTS) {
-      if (other !== ext) await unlink(base + '.' + other).catch(() => {})
+    const temp = `${file}.${randomUUID()}.tmp`
+    let published = false
+    try {
+      if (fromFile) await copyFile(entry.sourceFile, temp)
+      else await writeFile(temp, buffer)
+      if (entry.expectedDir !== undefined && root !== entry.expectedDir) return null
+      await rename(temp, file)
+      published = true
+      for (const other of KNOWN_EXTS) {
+        if (other !== ext) await unlink(base + '.' + other).catch(() => {})
+      }
+      const now = Date.now()
+      const meta = {
+        v: META_VERSION,
+        provider: safeId(entry.provider),
+        id: safeId(entry.id),
+        quality: typeof entry.quality === 'string' ? entry.quality : '',
+        replayGain: replayGainOf(entry.replayGain),
+        mime: typeof entry.mime === 'string' && entry.mime !== '' ? entry.mime : typeOfExt(ext),
+        ext,
+        size,
+        durationSec: finite(entry.durationSec),
+        storedAt: now,
+        usedAt: now,
+      }
+      await writeJsonAtomic(base + '.json', meta)
+      if (entry.expectedDir !== undefined && root !== entry.expectedDir) {
+        await unlink(base + '.json').catch(() => {})
+        await unlink(file).catch(() => {})
+        return null
+      }
+      return { ...meta, file }
+    } catch (error) {
+      if (fromFile && published) await unlink(file).catch(() => {})
+      throw error
+    } finally {
+      await unlink(temp).catch(() => {})
     }
-    const now = Date.now()
-    const meta = {
-      v: META_VERSION,
-      provider: safeId(entry.provider),
-      id: safeId(entry.id),
-      quality: typeof entry.quality === 'string' ? entry.quality : '',
-      replayGain: replayGainOf(entry.replayGain),
-      mime: typeof entry.mime === 'string' && entry.mime !== '' ? entry.mime : typeOfExt(ext),
-      ext,
-      size: buffer.length,
-      durationSec: finite(entry.durationSec),
-      storedAt: now,
-      usedAt: now,
-    }
-    await writeJsonAtomic(base + '.json', meta)
-    return { ...meta, file }
   }
 
   async function remove(provider, id) {
@@ -250,7 +281,7 @@ export function createMediaCache(options) {
   }
 
   /** Every audio entry under the store, newest meta first (for stats and pruning). */
-  async function entries() {
+  async function entries(onlyProvider) {
     await ensure()
     const list = []
     let providers
@@ -260,7 +291,7 @@ export function createMediaCache(options) {
       return list
     }
     for (const provider of providers) {
-      if (!provider.isDirectory()) continue
+      if (!provider.isDirectory() || (onlyProvider !== undefined && provider.name !== onlyProvider)) continue
       let names
       try {
         names = await readdir(join(audioRoot, provider.name))
@@ -386,6 +417,19 @@ export function createMediaCache(options) {
     return removed
   }
 
+  /** Enforce an import budget without evicting unrelated online audio. */
+  async function pruneProvider(provider, limitBytes) {
+    const audio = await entries(provider)
+    let bytes = audio.reduce((total, item) => total + item.size, 0)
+    audio.sort((a, b) => a.storedAt - b.storedAt)
+    for (const item of audio) {
+      if (bytes <= limitBytes) break
+      await unlink(item.file).catch((error) => { if (error?.code !== 'ENOENT') throw error })
+      await unlink(item.metaFile).catch((error) => { if (error?.code !== 'ENOENT') throw error })
+      bytes -= item.size
+    }
+  }
+
   async function coverFile(provider, id) {
     await ensure()
     const base = coverBase(provider, id)
@@ -509,6 +553,7 @@ export function createMediaCache(options) {
     remove,
     entries,
     prune,
+    pruneProvider,
     coverFile,
     writeCover,
     hasCover,

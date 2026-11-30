@@ -93,6 +93,27 @@ async function getJson(url, options) {
   return body
 }
 
+function resolveVideoLink(link, signal) {
+  return getJson(API + 'video-link/resolve?url=' + encodeURIComponent(link), { signal: signal })
+}
+
+async function importVideoLink(bvid, cid, file, signal) {
+  var response = await fetch(API + 'video-link/import?bvid=' + encodeURIComponent(bvid) + '&cid=' + encodeURIComponent(cid), {
+    method: 'POST',
+    credentials: 'same-origin',
+    signal: signal,
+    headers: { 'content-type': 'application/octet-stream', accept: 'application/json', 'x-music-video-authorized': '1' },
+    body: file,
+  })
+  var body = await response.json().catch(function () { return null })
+  if (!response.ok || !body || body.ok !== true) {
+    var error = new Error(body && body.error && body.error.message ? body.error.message : 'HTTP ' + response.status)
+    error.body = body
+    throw error
+  }
+  return body
+}
+
 function postJson(url, payload) {
   return fetch(url, {
     method: 'POST',

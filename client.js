@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
   factory: function (require) {
     'use strict'
     var APP_VERSION = "0.49.0"
-    var CLIENT_BUILD = "57dda1ac62a1"
+    var CLIENT_BUILD = "6d2d1aad6b49"
 
     // ── src/client/app/runtime.js
     /**
@@ -9288,6 +9288,30 @@ window.__ModuleLoader__.load({
         'eq.fxPunch': '动态压缩',
         'p3.account': '账号',
         'p3.discover': '推荐',
+        'p3.videoLink': '视频链接',
+        'video.intro': '粘贴完整的 B 站 HTTPS BV 视频链接。短链接请先在浏览器打开并复制完整地址。插件不下载视频，请准备已合法取得的对应分 P 文件。',
+        'video.linkLabel': 'B 站视频链接',
+        'video.resolve': '解析链接',
+        'video.resolving': '正在读取分 P…',
+        'video.part': '分 P',
+        'video.fileHint': '请选择对应分 P 的本地 MP4、M4V 或 MOV 文件（最大 128 MiB）。提取音轨需要在 DSH 主机上安装 FFmpeg。',
+        'video.chooseFile': '选择本地视频',
+        'video.permission': '我有权使用这个本地视频、提取音频并在本机缓存。',
+        'video.cache': '提取并缓存音频',
+        'video.importing': '正在传入本地视频并提取音轨，请保持此页打开…',
+        'video.ready': '「{title}」已缓存。点击播放，将音频放入当前播放队列。',
+        'video.play': '播放音频',
+        'video.cancel': '取消',
+        'video.cancelled': '已取消，可重试。',
+        'video.resolveFailed': '未能读取分 P。请检查链接是否为公开的完整 BV 地址，再试一次。',
+        'video.importFailed': '未能缓存音频。请确认文件完整、包含可读取的音轨，然后重试。',
+        'video.emptyFile': '文件为空，请选择对应分 P 的完整视频。',
+        'video.largeFile': '文件超过 128 MiB，请换用更小的对应视频文件。',
+        'video.fileType': '请选择 MP4、M4V 或 MOV 视频文件。',
+        'video.durationMismatch': '文件音轨时长与所选分 P 不符，请检查选择。',
+        'video.importBusy': '主机正在导入另一个视频，请稍后重试。',
+        'video.audioTooLarge': '音轨超出缓存限制（32 MiB）。',
+        'video.ffmpegMissing': 'DSH 主机找不到 FFmpeg。请安装并加入 PATH，完全退出并重启 DSH 后重试。',
         'p3.cloud': '云盘',
         'p3.personalFm': '私人 FM',
         'p3.fmEmpty': '私人 FM 暂时没有歌曲',
@@ -10461,6 +10485,30 @@ window.__ModuleLoader__.load({
         'eq.fxPunch': 'Punch',
         'p3.account': 'Account',
         'p3.discover': 'Discover',
+        'p3.videoLink': 'Video link',
+        'video.intro': 'Paste the full HTTPS link to a Bilibili BV video. Open short links in your browser first and copy the full address. The plugin does not download videos; provide a local copy of the selected part that you obtained lawfully.',
+        'video.linkLabel': 'Bilibili video link',
+        'video.resolve': 'Resolve link',
+        'video.resolving': 'Looking up parts…',
+        'video.part': 'Video part',
+        'video.fileHint': 'Choose the matching local MP4, M4V, or MOV file (up to 128 MiB). FFmpeg must be installed on the DSH host to extract audio.',
+        'video.chooseFile': 'Choose local video',
+        'video.permission': 'I have permission to use this local video, extract its audio, and cache it locally.',
+        'video.cache': 'Extract and cache audio',
+        'video.importing': 'Transferring the local video and extracting audio. Keep this page open…',
+        'video.ready': '“{title}” is cached. Click Play audio to put it in the current queue.',
+        'video.play': 'Play audio',
+        'video.cancel': 'Cancel',
+        'video.cancelled': 'Cancelled. You can try again.',
+        'video.resolveFailed': 'Could not read video parts. Check that the full BV link is public and try again.',
+        'video.importFailed': 'Could not cache audio. Check that the file is complete and contains an accessible audio track, then try again.',
+        'video.emptyFile': 'The file is empty. Choose the complete video for this part.',
+        'video.largeFile': 'The file exceeds 128 MiB. Choose a smaller copy of this part.',
+        'video.fileType': 'Choose an MP4, M4V, or MOV video file.',
+        'video.durationMismatch': 'The audio duration does not match the selected part. Check your selection.',
+        'video.importBusy': 'The host is importing another video. Try again shortly.',
+        'video.audioTooLarge': 'The audio exceeds the 32 MiB cache limit.',
+        'video.ffmpegMissing': 'FFmpeg was not found on the DSH host. Install it, add it to PATH, and restart DSH before retrying.',
         'p3.cloud': 'Cloud',
         'p3.personalFm': 'Personal FM',
         'p3.fmEmpty': 'Personal FM has no tracks right now',
@@ -23581,6 +23629,27 @@ window.__ModuleLoader__.load({
         var message =
           body !== null && body.error && body.error.message ? body.error.message : 'HTTP ' + response.status
         throw new Error(message)
+      }
+      return body
+    }
+
+    function resolveVideoLink(link, signal) {
+      return getJson(API + 'video-link/resolve?url=' + encodeURIComponent(link), { signal: signal })
+    }
+
+    async function importVideoLink(bvid, cid, file, signal) {
+      var response = await fetch(API + 'video-link/import?bvid=' + encodeURIComponent(bvid) + '&cid=' + encodeURIComponent(cid), {
+        method: 'POST',
+        credentials: 'same-origin',
+        signal: signal,
+        headers: { 'content-type': 'application/octet-stream', accept: 'application/json', 'x-music-video-authorized': '1' },
+        body: file,
+      })
+      var body = await response.json().catch(function () { return null })
+      if (!response.ok || !body || body.ok !== true) {
+        var error = new Error(body && body.error && body.error.message ? body.error.message : 'HTTP ' + response.status)
+        error.body = body
+        throw error
       }
       return body
     }
@@ -177526,6 +177595,11 @@ window.__ModuleLoader__.load({
             mtime: 0,
           }
         }
+        // Video imports are cached outside library roots and served by /stream.
+        if (typeof entry.path === 'string' && /^bilibili-import:[0-9a-f]{32}$/.test(entry.path)) {
+          return { path: entry.path, title: entry.title || '', artist: entry.artist || '',
+            album: entry.album || '', durationSec: Number(entry.durationSec) || 0, hasCover: false }
+        }
         var local = byPath[entry.path] || null
         if (local !== null && entry.sourcePlaylist && typeof entry.sourcePlaylist === 'object') {
           return Object.assign({}, local, { sourcePlaylist: entry.sourcePlaylist })
@@ -185628,25 +185702,35 @@ window.__ModuleLoader__.load({
             if (ref.current && ref.current.contains(event.target)) return
             setOpen(false)
           }
-          function onKey(event) {
-            if (event.key === 'Escape') setOpen(false)
+          if (ref.current) {
+            var target = ref.current.querySelector('[role="option"][aria-selected="true"]:not(:disabled)') ||
+              ref.current.querySelector('[role="option"]:not(:disabled)')
+            if (target) target.focus()
           }
           document.addEventListener('pointerdown', onDown, true)
-          window.addEventListener('keydown', onKey)
-          return function () {
-            document.removeEventListener('pointerdown', onDown, true)
-            window.removeEventListener('keydown', onKey)
-          }
+          return function () { document.removeEventListener('pointerdown', onDown, true) }
         },
         [open],
       )
+
+      function closeFallback(restoreFocus) {
+        setOpen(false)
+        var anchor = restoreFocus && ref.current && ref.current.querySelector('.mp-select')
+        if (anchor) anchor.focus()
+      }
 
       var trigger = h(
         'button',
         {
           type: 'button',
           className: cx('mp-select', open && 'is-open'),
-          'aria-label': props.label || '',
+          'aria-label': [props.label, current && current.label].filter(Boolean).join(' · '),
+          onKeyDown: HostMenu !== null ? undefined : function (event) {
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault()
+              setOpen(true)
+            }
+          },
           'aria-haspopup': 'listbox',
           'aria-expanded': open ? 'true' : 'false',
           disabled: props.disabled === true,
@@ -185686,12 +185770,30 @@ window.__ModuleLoader__.load({
       }
       return h(
         'div',
-        { className: 'mp-select-wrap', ref: ref },
+        { className: 'mp-select-wrap', ref: ref, onBlur: function (event) {
+          if (open && !event.currentTarget.contains(event.relatedTarget)) closeFallback(false)
+        } },
         trigger,
         open
           ? h(
               'div',
-              { className: 'mp-select-pop', role: 'listbox', 'aria-label': props.label || '' },
+              { className: 'mp-select-pop', role: 'listbox', 'aria-label': props.label || '', onKeyDown: function (event) {
+                var key = event.key
+                if (key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  closeFallback(true)
+                  return
+                }
+                if (key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'Home' && key !== 'End') return
+                var enabled = Array.from(event.currentTarget.querySelectorAll('[role="option"]:not(:disabled)'))
+                if (enabled.length === 0) return
+                event.preventDefault()
+                var at = enabled.indexOf(event.target)
+                var next = key === 'Home' ? 0 : key === 'End' ? enabled.length - 1
+                  : (at + (key === 'ArrowDown' ? 1 : -1) + enabled.length) % enabled.length
+                enabled[next].focus()
+              } },
               options.map(function (option) {
                 var on = String(option.value) === value
                 return h(
@@ -185701,10 +185803,11 @@ window.__ModuleLoader__.load({
                     type: 'button',
                     role: 'option',
                     'aria-selected': on ? 'true' : 'false',
+                    tabIndex: -1,
                     className: cx('mp-select-item', on && 'is-on'),
                     disabled: option.disabled === true,
                     onClick: function () {
-                      setOpen(false)
+                      closeFallback(true)
                       if (typeof props.onChange === 'function') props.onChange(String(option.value))
                     },
                   },
@@ -195325,7 +195428,7 @@ window.__ModuleLoader__.load({
         tabs = ['songs', 'albums', 'artists', 'folders', 'favorites', 'playlists', 'stats']
         return tabs
       }
-      if (source === 'onlineFree') return caps.recommendations === true ? ['songs', 'discover', 'recent'] : ['songs', 'recent']
+      if (source === 'onlineFree') return caps.recommendations === true ? ['songs', 'discover', 'videoLink', 'recent'] : ['songs', 'videoLink', 'recent']
       if (caps.userPlaylists === true) tabs.push('playlists')
       if (caps.recommendations === true) tabs.push('discover')
       tabs.push('recent')
@@ -195365,6 +195468,7 @@ window.__ModuleLoader__.load({
         stats: t('v2.stats'),
         recent: t('v2.recent'),
         discover: t('p3.discover'),
+        videoLink: t('p3.videoLink'),
         cloud: t('p3.cloud'),
         album: t('v2.album'),
         artist: t('v2.artist'),
@@ -195382,7 +195486,7 @@ window.__ModuleLoader__.load({
       if (page === 'playlist') return t('v2.playlist')
       if (page === 'search') return t('page.search')
       if (page === 'favorites' || page === 'playlists' || page === 'stats') return t('v2.sectionCollection')
-      if (page === 'recent' || page === 'discover' || page === 'cloud') return t('v2.sectionOnline')
+      if (page === 'recent' || page === 'discover' || page === 'cloud' || page === 'videoLink') return t('v2.sectionOnline')
       return t('v2.sectionLibrary')
     }
 
@@ -197903,6 +198007,159 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function P3VideoLinkPage(props) {
+      var [link, setLink] = useState('')
+      var [video, setVideo] = useState(null)
+      var [cid, setCid] = useState('')
+      var [file, setFile] = useState(null)
+      var [authorized, setAuthorized] = useState(false)
+      var [track, setTrack] = useState(null)
+      var [busy, setBusy] = useState('')
+      var [failure, setFailure] = useState('')
+      var [cancelled, setCancelled] = useState(false)
+      var pending = useRef(null)
+      var fileInput = useRef(null)
+      var videoHeading = useRef(null)
+      var readyStatus = useRef(null)
+      useEffect(function () {
+        if (video && videoHeading.current) videoHeading.current.focus()
+      }, [video])
+      useEffect(function () {
+        if (track && readyStatus.current) readyStatus.current.focus()
+      }, [track])
+      useEffect(function () {
+        return function () {
+          if (pending.current) pending.current.abort()
+          pending.current = null
+        }
+      }, [])
+
+      function resetImport() {
+        setFile(null)
+        setAuthorized(false)
+        setTrack(null)
+        setFailure('')
+        setCancelled(false)
+      }
+
+      function cancel() {
+        var request = pending.current
+        if (!request) return
+        pending.current = null
+        request.abort()
+        setBusy('')
+        setCancelled(true)
+      }
+
+      async function run(phase, action, onSuccess) {
+        if (pending.current) return
+        var request = new AbortController()
+        pending.current = request
+        setBusy(phase)
+        setFailure('')
+        setCancelled(false)
+        try {
+          var body = await action(request.signal)
+          if (pending.current === request) onSuccess(body)
+        } catch (error) {
+          if (pending.current === request) {
+            var code = error.body && error.body.error && error.body.error.code
+            var message = {
+              FFMPEG_UNAVAILABLE: t('video.ffmpegMissing'),
+              VIDEO_DURATION_MISMATCH: t('video.durationMismatch'),
+              VIDEO_IMPORT_BUSY: t('video.importBusy'),
+              VIDEO_AUDIO_TOO_LARGE: t('video.audioTooLarge'),
+            }[code]
+            setFailure(message || t(phase === 'resolve' ? 'video.resolveFailed' : 'video.importFailed'))
+          }
+        } finally {
+          if (pending.current === request) {
+            pending.current = null
+            setBusy('')
+          }
+        }
+      }
+
+      function resolveLink() {
+        if (pending.current || !link.trim()) return
+        setVideo(null)
+        resetImport()
+        void run('resolve', function (signal) { return resolveVideoLink(link.trim(), signal) }, function (body) {
+          setVideo(body.video)
+          setCid(body.video.selectedCid)
+        })
+      }
+
+      function chooseFile(event) {
+        var next = event.target.files && event.target.files[0]
+        event.target.value = ''
+        if (!next || pending.current) return
+        resetImport()
+        if (!/\.(mp4|m4v|mov)$/i.test(next.name) || next.size <= 0 || next.size > 128 * 1024 * 1024) {
+          setFailure(t(next.size <= 0 ? 'video.emptyFile' : next.size > 128 * 1024 * 1024 ? 'video.largeFile' : 'video.fileType'))
+          return
+        }
+        setFile(next)
+      }
+
+      function cacheAudio() {
+        if (!video || !cid || !file || !authorized || pending.current) return
+        setTrack(null)
+        void run('import', function (signal) { return importVideoLink(video.bvid, cid, file, signal) }, function (body) {
+          resetImport()
+          setTrack(body.track)
+        })
+      }
+
+      return h(P3GridPage, props,
+        h('div', { className: 'mpv3-section' },
+          h('p', { className: 'mpv3-contact-hint' }, t('video.intro')),
+          h('div', { className: 'mpv3-hrow' },
+            h(KitInput, {
+              label: t('video.linkLabel'), placeholder: 'https://www.bilibili.com/video/BV…',
+              value: link, disabled: busy !== '',
+              onChange: function (next) { setLink(next); setVideo(null); resetImport() },
+              onKeyDown: function (event) {
+                if (event.key === 'Enter' && !event.isComposing && !(event.nativeEvent && event.nativeEvent.isComposing)) {
+                  event.preventDefault()
+                  resolveLink()
+                }
+              },
+            }),
+            h(Button, { variant: 'primary', disabled: !link.trim() || busy !== '', onClick: resolveLink }, t('video.resolve')),
+          ),
+        ),
+        video ? h('div', { className: 'mpv3-section' },
+          h('div', { className: 'mpv3-section-head' }, h('strong', { ref: videoHeading, tabIndex: -1, role: 'heading', 'aria-level': 2 }, video.title)),
+          h('div', { className: 'mpv3-hrow' },
+            h('span', null, t('video.part')),
+            h(KitSelect, {
+              value: cid, label: t('video.part'), disabled: busy !== '',
+              options: video.parts.map(function (part) {
+                return { value: part.cid, label: 'P' + part.page + ' · ' + part.title + ' (' + fmtClock(part.durationSec) + ')' }
+              }),
+              onChange: function (next) { if (next !== cid) { setCid(next); resetImport() } },
+            }),
+          ),
+          h('p', { className: 'mpv3-contact-hint' }, t('video.fileHint')),
+          h('div', { className: 'mpv3-hrow' },
+            h(Button, { disabled: busy !== '', onClick: function () { if (fileInput.current) fileInput.current.click() } }, t('video.chooseFile')),
+            file ? h('span', null, file.name) : null,
+            h('input', { ref: fileInput, type: 'file', accept: '.mp4,.m4v,.mov', hidden: true, onChange: chooseFile }),
+          ),
+          file ? h(KitCheckbox, { checked: authorized, label: t('video.permission'), disabled: busy !== '', onChange: setAuthorized }) : null,
+          file ? h(Button, { variant: 'primary', disabled: !cid || !authorized || busy !== '', onClick: cacheAudio }, t('video.cache')) : null,
+        ) : null,
+        failure ? h('p', { className: 'mpv3-contact-hint', role: 'alert' }, failure) : null,
+        h('div', { className: 'mpv3-hrow' },
+          h('span', { ref: readyStatus, tabIndex: -1, role: 'status' }, busy ? t(busy === 'resolve' ? 'video.resolving' : 'video.importing')
+            : track ? t('video.ready', { title: track.title }) : cancelled ? t('video.cancelled') : null),
+          busy ? h(Button, { onClick: cancel }, t('video.cancel')) : null,
+        ),
+        track ? h(Button, { variant: 'primary', icon: 'play', onClick: function () { p3PlayList([track], 0) } }, t('video.play')) : null,
+      )
+    }
+
     function P3PageSwitch(props) {
       var route = props.route
       if (route.page === 'songs') {
@@ -197917,6 +198174,7 @@ window.__ModuleLoader__.load({
       if (route.page === 'stats') return h(P3StatsPage, props)
       if (route.page === 'recent') return h(P3RecentPage, props)
       if (route.page === 'discover') return h(P3DiscoverPage, Object.assign({}, props, { key: route.source }))
+      if (route.page === 'videoLink' && route.source === 'onlineFree') return h(P3VideoLinkPage, props)
       if (route.page === 'cloud') return h(P3CloudPage, props)
       if (route.page === 'album') return h(P3AlbumPage, props)
       if (route.page === 'artist') return h(P3ArtistPage, props)
@@ -198609,7 +198867,7 @@ window.__ModuleLoader__.load({
         tabRow,
         h('div', { className: 'mpv3-grow' }),
         tracks.length > 0 && !(source === 'onlineFree' && route.page === 'playlist') ? h(IconButton, { icon: 'play', size: 16, title: t('page.playAll'), onClick: function () { p3PlayAll(tracks) } }) : null,
-        !(source === 'onlineFree' && active === 'songs') ? h('div', { className: 'mpv3-menu-anchor', ref: sortRef },
+        !(source === 'onlineFree' && (active === 'songs' || active === 'videoLink')) ? h('div', { className: 'mpv3-menu-anchor', ref: sortRef },
           h(IconButton, { icon: 'sort', size: 16, title: t('page.sort'), onClick: function () { setSortOpen(!sortOpen) } }),
           h(P3Menu, { open: sortOpen, anchor: sortRef.current, items: sortItems, align: 'right', onSelect: pickSort, onClose: function () { setSortOpen(false) } }),
         ) : null,

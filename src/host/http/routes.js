@@ -46,6 +46,7 @@ import { clearData, clearDataCategory, inspectData, CLEARABLE_CATEGORIES } from 
 import { eqPresetRow, loadEqPresets, searchEqPresets } from '../stores/eq-presets.js'
 import * as providers from '../providers/index.js'
 import { createOnlineRoutes, onlineSongId } from './routes/online.js'
+import { createVideoLinkRoutes, VIDEO_IMPORT_PREFIX } from './routes/video-link.js'
 import { omni } from '../providers/sources/index.js'
 import { createLyricMatchService } from '../services/lyrics/lyrics-match-service.js'
 
@@ -254,6 +255,7 @@ export function createRoutes({
   watcher,
   getLibraryRevision,
   updateChecker,
+  videoLinkOptions,
 }) {
   /** '' in settings means the plugin's own data directory. */
   const settingsDir = typeof settings.dir === 'string' && settings.dir !== '' ? settings.dir : ''
@@ -400,7 +402,11 @@ export function createRoutes({
   async function vipState(provider) {
     return (await vipInfoState(provider)).vip
   }
+  const videoLink = createVideoLinkRoutes({ ...videoLinkOptions, settings, mediaCache })
   const online = createOnlineRoutes({
+    clearMediaCache: (category) => category === 'cover'
+      ? mediaCache.clear(category)
+      : videoLink.aroundClear(() => mediaCache.clear(category)),
     settings,
     providerStore,
     accountStore,
@@ -559,6 +565,10 @@ export function createRoutes({
 
       // ── online providers (NetEase / QQ / KuGou) ─────────────────────────
 
+      if (pathname.startsWith('/video-link/')) {
+        return await videoLink.handle(req, res, { pathname, method, params })
+      }
+
       // The whole /online/* surface lives in ./routes/online.js.
       if (pathname.startsWith('/online/')) {
         await online(req, res, { url, pathname, method, params })
@@ -692,7 +702,10 @@ export function createRoutes({
         if (body?.updateCheckIntervalHours !== undefined) patch.updateCheckIntervalHours = body.updateCheckIntervalHours
         const config = await settings.write(patch)
         // The cache store and the watchers follow the new settings without a restart.
-        if (mediaCache !== undefined && typeof mediaCache.setDir === 'function') mediaCache.setDir(cacheDirOf(config))
+        if (mediaCache !== undefined && typeof mediaCache.setDir === 'function') {
+          const nextDir = cacheDirOf(config)
+          if (mediaCache.dir?.() !== nextDir) await videoLink.aroundClear(() => mediaCache.setDir(nextDir))
+        }
         if (watcher !== undefined && typeof watcher.sync === 'function') void watcher.sync()
         return sendJson(res, 200, {
           ok: true,
@@ -718,8 +731,20 @@ export function createRoutes({
       }
 
       if (pathname === '/stream' && (method === 'GET' || method === 'HEAD')) {
+        const path = params.get('path')
+        if (path?.startsWith(VIDEO_IMPORT_PREFIX)) {
+          const cached = await videoLink.lookup(path)
+          if (cached !== null) {
+            try {
+              return await sendStream(req, res, cached.file)
+            } catch (error) {
+              if (error?.code !== 'ENOENT') throw error
+            }
+          }
+          return fail(res, 404, 'NOT_FOUND', '导入的音频缓存已不存在')
+        }
         const config = await settings.read()
-        const file = await resolveTrack(params.get('path'), config.roots)
+        const file = await resolveTrack(path, config.roots)
         if (file === null) return fail(res, 404, 'NOT_FOUND', '文件不在已配置的音乐目录内')
         return await sendStream(req, res, file)
       }
@@ -1209,7 +1234,8 @@ export function createRoutes({
           }
           const config = await settings.read()
           try {
-            const cleared = await clearDataCategory(settings.dir, category, Array.isArray(config.roots) ? config.roots : [])
+            const clearCategory = () => clearDataCategory(settings.dir, category, Array.isArray(config.roots) ? config.roots : [])
+            const cleared = category === 'cache' ? await videoLink.aroundClear(clearCategory) : await clearCategory()
             // Every store memoizes its file; clearing the files must also drop the memory copy,
             // or the next write puts the whole old payload back (and a restart reads the .bak).
             const forget = {
@@ -1232,9 +1258,12 @@ export function createRoutes({
           return fail(res, 503, 'RESET_UNAVAILABLE', '数据重置不可用')
         }
         try {
-          const config = await settings.read()
-          const cleared = await clearData(settings.dir, Array.isArray(config.roots) ? config.roots : [])
-          await resetData()
+          const cleared = await videoLink.aroundClear(async () => {
+            const config = await settings.read()
+            const result = await clearData(settings.dir, Array.isArray(config.roots) ? config.roots : [])
+            await resetData()
+            return result
+          })
           return sendJson(res, 200, { ok: true, ...cleared })
         } catch (error) {
           return fail(res, 500, 'RESET_FAILED', String(error?.message ?? error))

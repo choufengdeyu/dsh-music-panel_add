@@ -11,6 +11,7 @@
 
 import { readdir, rm, stat } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
+import { VIDEO_IMPORT_SCRATCH } from './video-link.js'
 
 const CATEGORIES = [
   { id: 'settings', label: 'settings', names: ['settings.json'] },
@@ -34,7 +35,7 @@ const CATEGORIES = [
     'qishui-legacy-store.json', 'qishui-seal.key', 'qishui-page-store.json',
   ] },
   // The new-version check cache is regenerable state: clearing the cache clears it too.
-  { id: 'cache', label: 'cache', names: ['cache', 'update-check.json', 'update-check.json.bak', 'online-songs.json'] },
+  { id: 'cache', label: 'cache', names: ['cache', VIDEO_IMPORT_SCRATCH, 'update-check.json', 'update-check.json.bak', 'online-songs.json'] },
   { id: 'trash', label: 'trash', names: ['trash'] },
 ]
 
