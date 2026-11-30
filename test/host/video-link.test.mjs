@@ -18,6 +18,16 @@ const binary = Buffer.from('000000186674797069736f6d0000000069736f6d6d703431', '
 const frame = Buffer.alloc(417)
 frame.set([0xff, 0xfb, 0x90, 0x00])
 const mp3 = Buffer.concat(Array(80).fill(frame))
+// A valid audio stream can still contain an image in an ID3 APIC frame.
+const picture = Buffer.concat([
+  Buffer.from('\0image/png\0\x03\0', 'latin1'),
+  Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a27sAAAAASUVORK5CYII=', 'base64'),
+])
+const mp3WithPicture = Buffer.concat([
+  Buffer.from([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 10 + picture.length]),
+  Buffer.from([0x41, 0x50, 0x49, 0x43, 0, 0, 0, picture.length, 0, 0]),
+  picture, mp3,
+])
 const dir = await mkdtemp(join(tmpdir(), 'music-video-link-'))
 const mediaCache = createMediaCache({ dir: join(dir, 'cache') })
 const playback = createPlayback({ dir })
@@ -37,6 +47,7 @@ function spawnFfmpeg(command, args, options) {
   assert.deepEqual(args.slice(args.indexOf('-protocol_whitelist'), args.indexOf('-protocol_whitelist') + 6), ['-protocol_whitelist', 'file', '-enable_drefs', '0', '-use_absolute_path', '0'])
   assert.deepEqual(args.slice(args.indexOf('-f'), args.indexOf('-i') + 1), ['-f', 'mov', '-i'])
   assert.match(args[args.indexOf('-i') + 1], /video-import-tmp[/\\]work-[a-zA-Z0-9]+[/\\]video\.mp4$/)
+  assert.deepEqual(args.slice(args.indexOf('-map'), args.indexOf('-map') + 5), ['-map', '0:a:0', '-vn', '-sn', '-dn'])
   assert.deepEqual(args.slice(-3), ['-f', 'mp3', 'pipe:1'])
   const child = new EventEmitter()
   child.stdout = new PassThrough()
@@ -58,7 +69,7 @@ function spawnFfmpeg(command, args, options) {
       child.stdout.on('close', () => stream.destroy())
       child.stdout.on('finish', () => child.emit('close', 0))
     } else {
-      child.stdout.end(ffmpegMode === 'garbage' ? Buffer.from('not an audio file') : mp3)
+      child.stdout.end(ffmpegMode === 'garbage' ? Buffer.from('not an audio file') : ffmpegMode === 'picture' ? mp3WithPicture : mp3)
       child.emit('close', ffmpegMode === 'failure' ? 1 : 0)
     }
   })
@@ -179,7 +190,8 @@ try {
 
   for (const [mode, status, error] of [
     ['unavailable', 503, 'FFMPEG_UNAVAILABLE'], ['failure', 422, 'VIDEO_EXTRACTION_FAILED'],
-    ['garbage', 422, 'VIDEO_EXTRACTION_FAILED'], ['oversize', 413, 'VIDEO_AUDIO_TOO_LARGE'],
+    ['garbage', 422, 'VIDEO_EXTRACTION_FAILED'], ['picture', 422, 'VIDEO_EXTRACTION_FAILED'],
+    ['oversize', 413, 'VIDEO_AUDIO_TOO_LARGE'],
     ['timeout', 504, 'VIDEO_EXTRACTION_TIMEOUT'],
   ]) {
     ffmpegMode = mode

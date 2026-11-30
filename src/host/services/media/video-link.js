@@ -5,7 +5,7 @@ import { createWriteStream } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { readTrackMeta } from './meta.js'
+import { parseFile } from 'music-metadata'
 
 export const VIDEO_UPLOAD_LIMIT = 128 * 1024 * 1024
 export const VIDEO_AUDIO_LIMIT = 32 * 1024 * 1024
@@ -216,10 +216,13 @@ export async function extractVideoAudio(input, output, { signal, spawnFfmpeg = s
     throw new VideoImportError(422, 'VIDEO_EXTRACTION_FAILED', '无法提取音频：请确认文件未损坏且包含可读取的音轨')
   }
   const info = await stat(output)
-  const meta = await readTrackMeta(output)
-  if (!info.isFile() || info.size !== size || size === 0 || !meta.codec.includes('Layer 3')
-    || !Number.isFinite(meta.durationSec) || meta.durationSec <= 0 || meta.durationSec > MAX_AUDIO_SEC) {
-    throw new VideoImportError(422, 'VIDEO_EXTRACTION_FAILED', '无法验证提取的音频')
+  const meta = await parseFile(output, { duration: true }).catch(() => null)
+  const format = meta?.format
+  if (!info.isFile() || info.size !== size || size === 0 || format?.container !== 'MPEG'
+    || format.hasAudio !== true || format.hasVideo !== false || !format.codec?.endsWith('Layer 3')
+    || meta.common?.picture?.length
+    || !Number.isFinite(format.duration) || format.duration <= 0 || format.duration > MAX_AUDIO_SEC) {
+    throw new VideoImportError(422, 'VIDEO_EXTRACTION_FAILED', '无法验证提取的纯音频')
   }
-  return meta.durationSec
+  return format.duration
 }
