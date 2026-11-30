@@ -505,7 +505,7 @@ function P3ViewBar(props) {
   return h('div', { className: 'mpv3-viewbar' },
     tabRow,
     h('div', { className: 'mpv3-grow' }),
-    tracks.length > 0 ? h(IconButton, { icon: 'play', size: 16, title: t('page.playAll'), onClick: function () { p3PlayAll(tracks) } }) : null,
+    tracks.length > 0 && !(source === 'onlineFree' && route.page === 'playlist') ? h(IconButton, { icon: 'play', size: 16, title: t('page.playAll'), onClick: function () { p3PlayAll(tracks) } }) : null,
     !(source === 'onlineFree' && active === 'songs') ? h('div', { className: 'mpv3-menu-anchor', ref: sortRef },
       h(IconButton, { icon: 'sort', size: 16, title: t('page.sort'), onClick: function () { setSortOpen(!sortOpen) } }),
       h(P3Menu, { open: sortOpen, anchor: sortRef.current, items: sortItems, align: 'right', onSelect: pickSort, onClose: function () { setSortOpen(false) } }),
@@ -519,6 +519,8 @@ function P3ViewBar(props) {
 }
 
 function P3Content(props) {
+  // Keep the displayed guest recommendations when navigating into a card and back.
+  var guestDiscover = useRef(null)
   var route = useStore(p3RouteStore)
   var collection = useStore(p3CollectionNavStore)
   var selection = useStore(selectionStore)
@@ -554,6 +556,7 @@ function P3Content(props) {
     ) : null,
     h(P3PageSwitch, {
       route: route,
+      guestDiscover: guestDiscover,
       collection: collection.snapshot && collection.snapshot.stack.length > 0 ? collection.snapshot.stack[collection.snapshot.stack.length - 1] : null,
       library: props.library,
       online: props.online,

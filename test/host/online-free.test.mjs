@@ -195,26 +195,110 @@ test('Online Free chart loads anonymously in rank order and returns song-only id
   script.done()
 })
 
-test('Online Free recommendations are public new-song rows; invalid upstream data is retryable', async (t) => {
+const newSongs = (result) => netease('/api/personalized/newsong', { limit: '48' }, { code: 200, result })
+const publicLists = (offset, playlists) => netease('/api/playlist/list', {
+  cat: '全部', order: 'hot', limit: '6', offset: String(offset),
+}, { code: 200, playlists })
+const discoverPath = '/online/discover?provider=onlineFree'
+const playlistId = '18480969427'
+const playlist = {
+  id: Number(playlistId), name: ' Public playlist ', privacy: 0, trackCount: 7, playCount: 813,
+  coverImgUrl: 'https://invalid.example',
+}
+
+test('Online Free rotates through different public song and playlist batches without account access', async (t) => {
+  registerOnlineSources()
+  const entries = Array.from({ length: 48 }, (_, index) => ({ song: { ...track, id: 100 + index } }))
+  entries[1] = entries[0]
+  entries[2] = null
+  entries[34] = entries[0]
+  const uniqueSongIds = [...new Set(entries.filter(Boolean).map(({ song }) => song.id))]
+  const script = scripted(Array.from({ length: 4 }, (_, batch) => [
+    newSongs(entries),
+    publicLists(batch * 6, [
+      null, { ...playlist, id: 'https://invalid.example' }, { ...playlist, id: 123, privacy: 10 },
+      { ...playlist, id: playlist.id + batch }, { ...playlist, id: playlist.id + batch },
+    ]),
+  ]).flat())
+  t.mock.method(globalThis, 'fetch', script.fetchFn)
+  const call = rig()
+  let query = discoverPath
+  for (let batch = 0; batch < 4; batch++) {
+    const res = await call(query)
+    const found = expectStatus(res, 200)
+    assert.equal(res.headers['cache-control'], 'no-store')
+    assert.equal(found.provider, anonymous)
+    assert.equal(found.nextBatch, (batch + 1) % 4)
+    assert.equal(found.unavailableSections, undefined)
+    assert.deepEqual(found.songs.map(({ provider, id }) => [provider, id]),
+      uniqueSongIds.slice(batch * 12, (batch + 1) * 12).map((id) => [anonymous, String(id)]))
+    assert.deepEqual(found.playlists, [{
+      provider: anonymous, id: String(playlist.id + batch), name: 'Public playlist', coverUrl: '',
+      trackCount: 7, playCount: 813, addable: false,
+    }])
+    query = `${discoverPath}&batch=${found.nextBatch}`
+  }
+  script.done()
+})
+
+test('Online Free validates a scalar batch and distinguishes empty, partial and failed discovery', async (t) => {
   registerOnlineSources()
   const script = scripted([
-    netease('/api/personalized/newsong', { limit: '12' }, { code: 200, result: [
-      null, { song: track }, { song: track }, { song: { ...track, id: 19, name: 'Another', mp3Url: 'https://invalid.example' } },
-    ] }),
-    netease('/api/personalized/newsong', { limit: '12' }, { code: 200, result: [] }),
-    netease('/api/personalized/newsong', { limit: '12' }, { code: 200 }),
+    newSongs([]), publicLists(0, []),
+    newSongs([{ song: track }]), publicLists(0, null),
+    newSongs(null), publicLists(6, [playlist]),
+    newSongs(null), publicLists(6, null),
   ])
   t.mock.method(globalThis, 'fetch', script.fetchFn)
   const call = rig()
-  const path = '/online/discover?provider=onlineFree'
-  const found = expectStatus(await call(path), 200)
-  assert.deepEqual(found.songs.map(({ provider, id, title }) => [provider, id, title]), [
-    [anonymous, id, track.name], [anonymous, '19', 'Another'],
+  for (const query of ['batch=', 'batch=-1', 'batch=4', 'batch=01', 'batch=1.0', 'batch=0x1', 'batch=1e0',
+    'batch=1%0A', 'batch=%201', 'batch=1&batch=1', 'batch=9999999999999999999999999']) {
+    assert.equal(expectStatus(await call(`${discoverPath}&${query}`), 400).error.code, 'BAD_REQUEST')
+  }
+  const found = expectStatus(await call(`${discoverPath}&batch=0`), 200)
+  assert.deepEqual([found.songs, found.playlists, found.unavailableSections], [[], [], undefined])
+  const songsOnly = expectStatus(await call(discoverPath), 200)
+  assert.deepEqual([songsOnly.songs[0].id, songsOnly.playlists, songsOnly.unavailableSections], [id, [], ['playlists']])
+  const refresh = `${discoverPath}&batch=${songsOnly.nextBatch}`
+  const listsOnly = expectStatus(await call(refresh), 200)
+  assert.deepEqual([listsOnly.songs, listsOnly.playlists[0].id, listsOnly.unavailableSections], [[], playlistId, ['songs']])
+  const failed = await call(refresh)
+  assert.equal(failed.headers['cache-control'], 'no-store')
+  assert.equal(expectStatus(failed, 502).error.code, 'DISCOVER_FAILED')
+  script.done()
+})
+
+test('Online Free opens discover cards with guest IDs and advances by raw playlist slots', async (t) => {
+  registerOnlineSources()
+  const entryIds = [track.id, null, 19, 20, 21, 22, 23]
+  const detailPage = (overrides = {}) => netease('/api/v6/playlist/detail', { id: playlistId, n: '1000', s: '0' }, {
+    code: 200, playlist: { ...playlist, trackIds: entryIds.map((id) => ({ id })), tracks: [track], ...overrides },
+  })
+  const second = { ...track, id: 19, name: 'Another' }
+  const script = scripted([
+    newSongs([]), publicLists(0, [playlist]),
+    detailPage(), netease('/api/song/detail/', { ids: `[${id},19]` }, { code: 200, songs: [second, track] }),
+    detailPage(), netease('/api/song/detail/', { ids: '[20,21,22]' }, { code: 200, songs: [{ ...track, id: 22 }] }),
+    detailPage(), netease('/api/song/detail/', { ids: '[23]' }, { code: 200, songs: [{ ...track, id: 23 }] }),
+    detailPage(), detailPage({ privacy: 10 }), detailPage({ id: 1 }),
   ])
-  assert.deepEqual(found.playlists, [])
-  assert.ok(!JSON.stringify(found).includes('invalid.example'))
-  assert.deepEqual(expectStatus(await call(path), 200).songs, [])
-  assert.equal(expectStatus(await call(path), 502).error.code, 'DISCOVER_FAILED')
+  t.mock.method(globalThis, 'fetch', script.fetchFn)
+  const call = rig()
+  const card = expectStatus(await call(discoverPath), 200).playlists[0]
+  const path = `/online/playlist-songs?provider=${card.provider}&id=${card.id}&limit=3`
+  const first = expectStatus(await call(`${path}&url=https://invalid.example`), 200)
+  assert.deepEqual([first.name, first.provider, first.cover, first.trackCount, first.hasMore, first.nextOffset],
+    [card.name, anonymous, '', 7, true, 3])
+  assert.deepEqual(first.songs.map(({ provider, id }) => [provider, id]), [[anonymous, id], [anonymous, '19']])
+  const next = expectStatus(await call(`${path}&offset=${first.nextOffset}`), 200)
+  assert.deepEqual([next.hasMore, next.nextOffset, next.songs.map(({ id }) => id)], [true, 6, ['22']])
+  const last = expectStatus(await call(`${path}&offset=${next.nextOffset}`), 200)
+  assert.deepEqual([last.hasMore, last.nextOffset, last.songs.map(({ id }) => id)], [false, 7, ['23']])
+  const exhausted = expectStatus(await call(`${path}&offset=${last.nextOffset}`), 200)
+  assert.deepEqual([exhausted.hasMore, exhausted.nextOffset, exhausted.songs], [false, 7, []])
+  for (const bad of [path, path, '/online/playlist-songs?provider=onlineFree&id=https://invalid.example']) {
+    assert.equal(expectStatus(await call(bad), 502).error.code, 'PLAYLIST_SONGS_FAILED')
+  }
   script.done()
 })
 
@@ -280,7 +364,7 @@ test('registered Host search, lyrics, audio and account/cache routes keep a sepa
     { ok: true, match: null, persisted: false })
 
   const row = expectStatus(await call('/online/providers'), 200).providers.onlineFree
-  assert.deepEqual(Object.entries(row.capabilities).filter(([, enabled]) => enabled).map(([what]) => what).sort(), ['lyrics', 'playback', 'recommendations', 'search'])
+  assert.deepEqual(Object.entries(row.capabilities).filter(([, enabled]) => enabled).map(([what]) => what).sort(), ['lyrics', 'playback', 'playlistSongs', 'recommendations', 'search'])
   assert.deepEqual([row.displayName, row.status, row.requiresAccount, row.user, row.loginMethods, row.qualityLevels],
     ['Online Free', 'anonymous', false, null, [], []])
   assert.equal(JSON.stringify(row).includes('private'), false)

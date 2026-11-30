@@ -216,7 +216,7 @@ function P3FavoritesPage(props) {
 
 function P3PlaylistPage(props) {
   var source = props.route.source
-  if (source !== 'local') return h(P3OnlinePlaylistPage, props)
+  if (source !== 'local') return h(P3OnlinePlaylistPage, Object.assign({}, props, { key: source + ':' + props.route.param }))
   var items = p3CurrentTracks(props.route, props.library, props.online, props.prefs)
   var playlist = p3CurrentPlaylist('local')
   if (!playlist) {
@@ -587,29 +587,41 @@ var P3_ONLINE_SONG_PAGE = 100
 
 function P3DiscoverPage(props) {
   var source = props.route.source
-  var [state, setState] = useState({ phase: 'loading', songs: [], playlists: [], error: '' })
-  var [reload, setReload] = useState(0)
+  var free = source === 'onlineFree'
+  var saved = free && props.guestDiscover ? props.guestDiscover.current : null
+  var [state, setState] = useState(saved ? saved.state : { phase: 'loading', songs: [], playlists: [], error: '', nextBatch: 0, unavailableSections: [] })
+  var [request, setRequest] = useState(saved ? { batch: saved.batch, restored: true } : { batch: 0 })
   var [fmBusy, setFmBusy] = useState(false)
 
   useEffect(function () {
-    var cancelled = false
-    setState({ phase: 'loading', songs: [], playlists: [], error: '' })
-    getJson(API + 'online/discover?provider=' + encodeURIComponent(source))
+    if (request.restored) return
+    var controller = new AbortController()
+    setState(function (previous) { return Object.assign({}, previous, { phase: 'loading', error: '' }) })
+    var url = API + 'online/discover?provider=' + encodeURIComponent(source)
+    if (free) url += '&batch=' + request.batch
+    getJson(url, { signal: controller.signal })
       .then(function (body) {
-        if (cancelled) return
-        setState({
+        if (controller.signal.aborted) return
+        var result = {
           phase: 'ready',
           songs: Array.isArray(body.songs) ? body.songs : [],
           playlists: Array.isArray(body.playlists) ? body.playlists : [],
           error: '',
-        })
+          nextBatch: Number.isSafeInteger(body.nextBatch) && body.nextBatch >= 0 ? body.nextBatch : 0,
+          unavailableSections: Array.isArray(body.unavailableSections) ? body.unavailableSections : [],
+        }
+        if (free && props.guestDiscover) props.guestDiscover.current = { state: result, batch: request.batch }
+        setState(result)
       })
       .catch(function (error) {
-        if (cancelled) return
-        setState({ phase: 'error', songs: [], playlists: [], error: errorText(error) })
+        if (controller.signal.aborted) return
+        setState(function (previous) { return Object.assign({}, previous, { phase: 'error', error: errorText(error) }) })
       })
-    return function () { cancelled = true }
-  }, [source, reload])
+    return function () { controller.abort() }
+  }, [source, request])
+
+  function refresh() { setRequest({ batch: state.nextBatch }) }
+  function retry() { setRequest({ batch: request.batch }) }
 
   function startFm() {
     if (fmBusy) return
@@ -638,12 +650,19 @@ function P3DiscoverPage(props) {
     }
   })
   var actions = h('div', { className: 'mpv3-more' },
-    source === 'onlineFree'
-      ? (items.length > 0 ? h(Button, { variant: 'primary', icon: 'play', onClick: function () { p3PlayAll(items) } }, t('page.playAll')) : null)
+    free
+      ? (items.length > 0 ? h(Button, { variant: 'primary', icon: 'play', onClick: function () { p3PlayAll(items) } }, t('p3.playRecommendedSongs')) : null)
       : h(Button, { variant: 'ghost', disabled: fmBusy, onClick: startFm }, fmBusy ? t('p3.loadingMore') : t('p3.personalFm')),
-    h(Button, { variant: 'ghost', onClick: function () { setReload(reload + 1) } }, t('page.refresh')),
+    h(Button, { variant: 'ghost', disabled: state.phase === 'loading', onClick: state.phase === 'error' ? retry : refresh },
+      t(state.phase === 'loading' ? 'p3.discoverRefreshing' : state.phase === 'error' ? 'p3.discoverRetry' : free ? 'p3.discoverNextBatch' : 'page.refresh')),
+    h('span', { role: 'status' }, t(state.phase === 'loading' ? 'p3.discoverRefreshing'
+      : state.phase === 'error' ? 'p3.discoverRefreshFailed'
+      : state.unavailableSections.length > 0 ? (state.unavailableSections.includes('songs') ? 'p3.discoverSongsUnavailable' : 'p3.discoverPlaylistsUnavailable')
+      : 'p3.discoverReady')),
+    state.phase === 'ready' && state.unavailableSections.length > 0 ? h(Button, { variant: 'ghost', onClick: retry }, t('p3.discoverRetry')) : null,
   )
   var playlistsBlock = playlistItems.length > 0 ? h('div', { className: 'mpv3-discover-playlists' },
+    h('div', { className: 'mpv3-section-head' }, h('strong', { role: 'heading', 'aria-level': 2 }, t('p3.discoverPlaylists'))),
     h(P3Grid, {
       items: playlistItems,
       onOpen: function (item) { p3OpenPlaylist(item.playlist, source) },
@@ -655,21 +674,12 @@ function P3DiscoverPage(props) {
     playlistsBlock,
   )
 
-  if (state.phase === 'loading') {
-    return h('div', { className: 'mpv3-scroll' }, h('div', { className: 'mpv3-scroll-inner is-static' },
-      h(P3PageHeadFor, { route: props.route, library: props.library, online: props.online, prefs: props.prefs }),
-      h(P3Skeleton, { count: 8 }),
-    ))
-  }
-  if (state.phase === 'error') {
-    return h(P3GridPage, { route: props.route, library: props.library, online: props.online, prefs: props.prefs },
-      p3FailureEmpty({ source: source, error: state.error, retry: function () { setReload(reload + 1) } }),
-    )
-  }
   if (items.length === 0 && playlistItems.length === 0) {
     return h(P3GridPage, { route: props.route, library: props.library, online: props.online, prefs: props.prefs },
-      h(P3Empty, { icon: 'music', title: t('p3.discoverEmpty'), hint: t(source === 'onlineFree' ? 'online.freeDiscoverEmpty' : 'p3.discoverEmptyHint') }),
-      source === 'onlineFree' ? actions : null,
+      state.phase === 'loading' ? h(P3Skeleton, { count: 8 })
+        : state.phase === 'error' ? p3FailureEmpty({ source: source, error: state.error, retry: retry })
+        : h(P3Empty, { icon: 'music', title: t('p3.discoverEmpty'), hint: t(free ? 'online.freeDiscoverEmpty' : 'p3.discoverEmptyHint') }),
+      state.phase !== 'error' ? actions : null,
     )
   }
   if (items.length === 0) {
@@ -685,7 +695,7 @@ function P3DiscoverPage(props) {
     playing: props.playing,
     favoriteSet: props.favoriteSet,
     selectedSet: {},
-    resetKey: 'online-discover:' + source + ':' + reload,
+    resetKey: 'online-discover:' + source + ':' + request.batch,
   })
 }
 
@@ -935,7 +945,59 @@ function P3OnlinePlaylistPage(props) {
   }, [props.route.param, props.route.source])
   var items = p3OnlineTrackList(props.online.playlistSongs)
   var totalCount = Number(props.online.playlistTrackCount) || items.length
+  var guest = props.route.source === 'onlineFree'
+  var pendingQueue = useRef(null)
+  var [queueStatus, setQueueStatus] = useState('')
+  var loadingQueue = queueStatus === 'p3.playlistQueueLoading'
+  useEffect(function () { return function () { pendingQueue.current = null } }, [])
   var canRemove = collection && collection.isOwned === true && p3SourceCaps(props.route.source).playlistTrackMutations === true
+
+  async function playCollection(play) {
+    if (pendingQueue.current) return
+    if (!guest || !props.online.playlistHasMore) { play(items); return }
+    if (!collection) return
+    var id = String(collection.id)
+    var snapshot = p3CollectionNavStore.get().snapshot
+    var intent = p3PlayIntent
+    var job = {}
+    function stillOpen() {
+      var current = onlineStore.get()
+      return p3CollectionNavStore.get().snapshot === snapshot && current.provider === 'onlineFree' && String(current.playlistId) === id
+    }
+    function isCurrent() { return pendingQueue.current === job && p3PlayIntent === intent && stillOpen() }
+    if (!stillOpen()) return
+    pendingQueue.current = job
+    setQueueStatus('p3.playlistQueueLoading')
+    var outcome = ''
+    try {
+      var rows = (props.online.playlistSongs || []).slice()
+      var offset = Number(props.online.playlistNextOffset)
+      for (var pageNo = 0; pageNo < 20; pageNo++) {
+        if (!Number.isSafeInteger(offset) || offset <= 0) break
+        var page = await fetchPlaylistPage('onlineFree', id, offset, false)
+        if (!isCurrent()) return
+        rows = rows.concat(page.songs)
+        if (!page.hasMore) {
+          var full = p3OnlineTrackList(onlineSongsUnique(rows, 'onlineFree'))
+          if (full.length === 0) break
+          play(full)
+          outcome = 'p3.playlistQueueReady'
+          return
+        }
+        if (page.nextOffset <= offset) break
+        offset = page.nextOffset
+      }
+      throw new Error(t('p3.playlistQueueFailed'))
+    } catch (error) {
+      if (isCurrent()) outcome = 'p3.playlistQueueFailed'
+    } finally {
+      if (pendingQueue.current === job) {
+        pendingQueue.current = null
+        setQueueStatus(outcome)
+      }
+    }
+  }
+
   function removeTrack(track) {
     if (!canRemove || !collection) return
     postJson(API + 'online/playlist-remove', {
@@ -964,10 +1026,10 @@ function P3OnlinePlaylistPage(props) {
       eyebrow: t('v2.playlist'),
       title: props.online.playlistName || (collection && collection.name) || t('v2.playlist'),
       coverSrc: collection && (collection.cover || collection.coverUrl) ? p3OnlineCover(collection, props.route.source, 'playlist') : (items[0] ? trackCoverSrc(items[0]) : ''),
-      meta: h('span', null, totalCount + ' ' + t('p3.unitSong')),
+      meta: h('span', null, totalCount + ' ' + t('p3.unitSong'), guest ? h('span', { role: 'status' }, queueStatus ? ' · ' + t(queueStatus) : '') : null),
       actions: h('div', { className: 'mpv3-hero-actions' },
-        h(Button, { variant: 'primary', icon: 'play', onClick: function () { p3PlayAll(items) } }, t('page.playAll')),
-        h(Button, { variant: 'ghost', icon: 'shuffle', onClick: function () { p3ShuffleAll(items) } }, t('p3.shuffle')),
+        h(Button, { variant: 'primary', icon: 'play', disabled: guest && (loadingQueue || (items.length === 0 && !props.online.playlistHasMore)), onClick: function () { return playCollection(p3PlayAll) } }, t(loadingQueue ? 'p3.playlistQueueLoading' : 'page.playAll')),
+        h(Button, { variant: 'ghost', icon: 'shuffle', disabled: guest && (loadingQueue || (items.length === 0 && !props.online.playlistHasMore)), onClick: function () { return playCollection(p3ShuffleAll) } }, t('p3.shuffle')),
         collection && collection.isOwned !== true ? h(P3SubscribeButton, { provider: props.route.source, type: 'playlist', id: collection.id }) : null,
       ),
     }),

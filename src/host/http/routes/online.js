@@ -18,7 +18,7 @@ import { isAllowedCoverUrl } from '../url-safety.js'
 import { readTrackMeta } from '../../services/media/meta.js'
 import { createCacheWriter } from '../../services/media/cache-writer.js'
 import { omni } from '../../providers/sources/index.js'
-import { hotSearchWords, isAllowedOnlineFreeAudioUrl, isOnlineFreeAudioType, ONLINE_FREE_ID, sniffOnlineFreeAudio } from '../../providers/sources/online-free.js'
+import { hotSearchWords, isAllowedOnlineFreeAudioUrl, isOnlineFreeAudioType, ONLINE_FREE_BATCH_COUNT, ONLINE_FREE_ID, sniffOnlineFreeAudio } from '../../providers/sources/online-free.js'
 import { isAllowedJooxAudioUrl, JOOX_ID } from '../../providers/sources/joox.js'
 import { MusicError } from '../../services/core/errors.js'
 import { resolveLegacyStream } from '../../providers/index.js'
@@ -1876,12 +1876,6 @@ export function createOnlineRoutes(deps) {
         return sendJson(res, 200, { ok: true })
       }
 
-      // Browseable song list. Only Navidrome serves one; the Chinese platforms are
-      // search-driven and answer with an empty list.
-      //
-      // Two modes: when the user opted into the native API we page the whole
-      // library (ordered on the server so pages never overlap); otherwise we
-      // serve Subsonic's getRandomSongs sample, which has no offset.
       if (pathname === '/online/discover' && method === 'GET') {
         const provider = (params.get('provider') || '').trim()
         if (!isOnlineSource(provider)) return fail(res, 400, 'BAD_PROVIDER', '未知平台')
@@ -1889,8 +1883,27 @@ export function createOnlineRoutes(deps) {
           const caps = omni.capabilities(provider)
           if (caps.recommendations !== true) return sendJson(res, 200, { ok: true, provider, songs: [], playlists: [] })
           if (provider === ONLINE_FREE_ID) {
-            const songs = await omni.dailySongs(provider, {})
-            return sendJson(res, 200, { ok: true, provider, songs, playlists: [] })
+            const batches = params.getAll('batch')
+            const rawBatch = batches[0] ?? '0'
+            const batch = Number(rawBatch)
+            if (batches.length > 1 || !Number.isInteger(batch) || batch < 0 || batch >= ONLINE_FREE_BATCH_COUNT || String(batch) !== rawBatch) {
+              return fail(res, 400, 'BAD_REQUEST', '推荐批次无效')
+            }
+            const [songs, playlists] = await Promise.allSettled([
+              omni.dailySongs(provider, {}, batch),
+              omni.recommendedCollections(provider, {}, undefined, batch),
+            ])
+            if (songs.status === 'rejected' && playlists.status === 'rejected') throw songs.reason
+            const unavailableSections = []
+            if (songs.status === 'rejected') unavailableSections.push('songs')
+            if (playlists.status === 'rejected') unavailableSections.push('playlists')
+            return sendJson(res, 200, {
+              ok: true, provider,
+              songs: songs.status === 'fulfilled' ? songs.value : [],
+              playlists: playlists.status === 'fulfilled' ? playlists.value : [],
+              nextBatch: (batch + 1) % ONLINE_FREE_BATCH_COUNT,
+              ...(unavailableSections.length > 0 ? { unavailableSections } : {}),
+            })
           }
           const session = await sourceSession(provider)
           const cookie = await sourceCookie(provider)

@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
   factory: function (require) {
     'use strict'
     var APP_VERSION = "0.49.0"
-    var CLIENT_BUILD = "13a9915b8f86"
+    var CLIENT_BUILD = "57dda1ac62a1"
 
     // ── src/client/app/runtime.js
     /**
@@ -7056,8 +7056,8 @@ window.__ModuleLoader__.load({
         'online.providerFree': '在线免费',
         'online.noAccount': '无需登录',
         'online.freeHint': '浏览网易云热歌榜和新歌推荐，或同时搜索网易云和 JOOX。部分歌曲可能没有可用音源。',
-        'online.freeDiscover': '网易云新歌推荐',
-        'online.freeDiscoverEmpty': '公开新歌榜单暂无歌曲，可以刷新重试或去搜索。',
+        'online.freeDiscover': '在线音乐推荐',
+        'online.freeDiscoverEmpty': '暂无可展示的公开歌曲或歌单。可以换一批，或搜索想听的歌曲。',
         'online.freeSearchPartial': '{source} 暂不可用，重试可补齐这一页。',
         'online.openFree': '浏览歌曲',
         'online.freeChart': '网易云热歌榜',
@@ -7751,8 +7751,8 @@ window.__ModuleLoader__.load({
         'online.providerFree': 'Online Free',
         'online.noAccount': 'No sign-in needed',
         'online.freeHint': 'Browse NetEase’s hot chart and new-song picks, or search NetEase and JOOX together. Some tracks may be unavailable.',
-        'online.freeDiscover': 'NetEase new-song picks',
-        'online.freeDiscoverEmpty': 'There are no public new-song picks right now. Refresh or try searching.',
+        'online.freeDiscover': 'Online music picks',
+        'online.freeDiscoverEmpty': 'No public songs or playlists to show. Try another batch or search for a song.',
         'online.freeSearchPartial': '{source} is temporarily unavailable. Retry to complete this page.',
         'online.openFree': 'Browse songs',
         'online.freeChart': 'NetEase hot chart',
@@ -9293,6 +9293,18 @@ window.__ModuleLoader__.load({
         'p3.fmEmpty': '私人 FM 暂时没有歌曲',
         'p3.discoverEmpty': '暂无推荐',
         'p3.discoverEmptyHint': '当前平台没有可展示的每日推荐或推荐歌单。',
+        'p3.discoverPlaylists': '音乐歌单',
+        'p3.playRecommendedSongs': '播放推荐歌曲',
+        'p3.discoverNextBatch': '换一批',
+        'p3.discoverRefreshing': '正在加载推荐…',
+        'p3.discoverRetry': '重试',
+        'p3.discoverRefreshFailed': '刷新失败，仍显示上一次推荐。',
+        'p3.discoverSongsUnavailable': '推荐歌曲暂不可用。',
+        'p3.discoverPlaylistsUnavailable': '推荐歌单暂不可用。',
+        'p3.discoverReady': '推荐已更新',
+        'p3.playlistQueueLoading': '正在读取整张歌单…',
+        'p3.playlistQueueReady': '整张歌单已加入播放队列',
+        'p3.playlistQueueFailed': '未能读取整张歌单，当前播放队列未更改。请重试。',
         'p3.dailySongs': '每日歌曲',
         'p3.newSongs': '新歌速递',
         'p3.newAlbums': '新碟上架',
@@ -10454,6 +10466,18 @@ window.__ModuleLoader__.load({
         'p3.fmEmpty': 'Personal FM has no tracks right now',
         'p3.discoverEmpty': 'Nothing to discover yet',
         'p3.discoverEmptyHint': 'This platform has no daily picks or recommended playlists to show.',
+        'p3.discoverPlaylists': 'Music playlists',
+        'p3.playRecommendedSongs': 'Play recommended songs',
+        'p3.discoverNextBatch': 'Next batch',
+        'p3.discoverRefreshing': 'Loading recommendations…',
+        'p3.discoverRetry': 'Retry',
+        'p3.discoverRefreshFailed': 'Could not refresh. Still showing the previous recommendations.',
+        'p3.discoverSongsUnavailable': 'Recommended songs are temporarily unavailable.',
+        'p3.discoverPlaylistsUnavailable': 'Recommended playlists are temporarily unavailable.',
+        'p3.discoverReady': 'Recommendations updated',
+        'p3.playlistQueueLoading': 'Loading the full playlist…',
+        'p3.playlistQueueReady': 'The full playlist is queued',
+        'p3.playlistQueueFailed': 'Could not load the full playlist. Your queue is unchanged. Please try again.',
         'p3.dailySongs': 'Daily songs',
         'p3.newSongs': 'New songs',
         'p3.newAlbums': 'New albums',
@@ -195631,8 +195655,10 @@ window.__ModuleLoader__.load({
       return p3PlaylistDescriptor({ id: id, name: name }, route.source)
     }
 
+    var p3PlayIntent = 0
     function p3PlayList(list, index) {
       if (!list || list.length === 0) return
+      p3PlayIntent += 1
       var at = Math.max(0, Math.min(Number(index) || 0, list.length - 1))
       // 从歌单页开始播放时给每首歌带上来源歌单，定位时回到这张歌单；
       // 队列/播放状态会原样保存这个字段，重启后也能定位。
@@ -196144,8 +196170,8 @@ window.__ModuleLoader__.load({
       }, [props.resetKey])
 
       useEffect(function () {
-        if (!focusPath && items[0]) setFocusPath(items[0].path)
-      }, [items.length])
+        if (items[0] && !items.some(function (item) { return item.path === focusPath })) setFocusPath(items[0].path)
+      }, [items, focusPath])
 
       function focusIndex(event) {
         var index = 0
@@ -196497,7 +196523,7 @@ window.__ModuleLoader__.load({
 
     function P3PlaylistPage(props) {
       var source = props.route.source
-      if (source !== 'local') return h(P3OnlinePlaylistPage, props)
+      if (source !== 'local') return h(P3OnlinePlaylistPage, Object.assign({}, props, { key: source + ':' + props.route.param }))
       var items = p3CurrentTracks(props.route, props.library, props.online, props.prefs)
       var playlist = p3CurrentPlaylist('local')
       if (!playlist) {
@@ -196868,29 +196894,41 @@ window.__ModuleLoader__.load({
 
     function P3DiscoverPage(props) {
       var source = props.route.source
-      var [state, setState] = useState({ phase: 'loading', songs: [], playlists: [], error: '' })
-      var [reload, setReload] = useState(0)
+      var free = source === 'onlineFree'
+      var saved = free && props.guestDiscover ? props.guestDiscover.current : null
+      var [state, setState] = useState(saved ? saved.state : { phase: 'loading', songs: [], playlists: [], error: '', nextBatch: 0, unavailableSections: [] })
+      var [request, setRequest] = useState(saved ? { batch: saved.batch, restored: true } : { batch: 0 })
       var [fmBusy, setFmBusy] = useState(false)
 
       useEffect(function () {
-        var cancelled = false
-        setState({ phase: 'loading', songs: [], playlists: [], error: '' })
-        getJson(API + 'online/discover?provider=' + encodeURIComponent(source))
+        if (request.restored) return
+        var controller = new AbortController()
+        setState(function (previous) { return Object.assign({}, previous, { phase: 'loading', error: '' }) })
+        var url = API + 'online/discover?provider=' + encodeURIComponent(source)
+        if (free) url += '&batch=' + request.batch
+        getJson(url, { signal: controller.signal })
           .then(function (body) {
-            if (cancelled) return
-            setState({
+            if (controller.signal.aborted) return
+            var result = {
               phase: 'ready',
               songs: Array.isArray(body.songs) ? body.songs : [],
               playlists: Array.isArray(body.playlists) ? body.playlists : [],
               error: '',
-            })
+              nextBatch: Number.isSafeInteger(body.nextBatch) && body.nextBatch >= 0 ? body.nextBatch : 0,
+              unavailableSections: Array.isArray(body.unavailableSections) ? body.unavailableSections : [],
+            }
+            if (free && props.guestDiscover) props.guestDiscover.current = { state: result, batch: request.batch }
+            setState(result)
           })
           .catch(function (error) {
-            if (cancelled) return
-            setState({ phase: 'error', songs: [], playlists: [], error: errorText(error) })
+            if (controller.signal.aborted) return
+            setState(function (previous) { return Object.assign({}, previous, { phase: 'error', error: errorText(error) }) })
           })
-        return function () { cancelled = true }
-      }, [source, reload])
+        return function () { controller.abort() }
+      }, [source, request])
+
+      function refresh() { setRequest({ batch: state.nextBatch }) }
+      function retry() { setRequest({ batch: request.batch }) }
 
       function startFm() {
         if (fmBusy) return
@@ -196919,12 +196957,19 @@ window.__ModuleLoader__.load({
         }
       })
       var actions = h('div', { className: 'mpv3-more' },
-        source === 'onlineFree'
-          ? (items.length > 0 ? h(Button, { variant: 'primary', icon: 'play', onClick: function () { p3PlayAll(items) } }, t('page.playAll')) : null)
+        free
+          ? (items.length > 0 ? h(Button, { variant: 'primary', icon: 'play', onClick: function () { p3PlayAll(items) } }, t('p3.playRecommendedSongs')) : null)
           : h(Button, { variant: 'ghost', disabled: fmBusy, onClick: startFm }, fmBusy ? t('p3.loadingMore') : t('p3.personalFm')),
-        h(Button, { variant: 'ghost', onClick: function () { setReload(reload + 1) } }, t('page.refresh')),
+        h(Button, { variant: 'ghost', disabled: state.phase === 'loading', onClick: state.phase === 'error' ? retry : refresh },
+          t(state.phase === 'loading' ? 'p3.discoverRefreshing' : state.phase === 'error' ? 'p3.discoverRetry' : free ? 'p3.discoverNextBatch' : 'page.refresh')),
+        h('span', { role: 'status' }, t(state.phase === 'loading' ? 'p3.discoverRefreshing'
+          : state.phase === 'error' ? 'p3.discoverRefreshFailed'
+          : state.unavailableSections.length > 0 ? (state.unavailableSections.includes('songs') ? 'p3.discoverSongsUnavailable' : 'p3.discoverPlaylistsUnavailable')
+          : 'p3.discoverReady')),
+        state.phase === 'ready' && state.unavailableSections.length > 0 ? h(Button, { variant: 'ghost', onClick: retry }, t('p3.discoverRetry')) : null,
       )
       var playlistsBlock = playlistItems.length > 0 ? h('div', { className: 'mpv3-discover-playlists' },
+        h('div', { className: 'mpv3-section-head' }, h('strong', { role: 'heading', 'aria-level': 2 }, t('p3.discoverPlaylists'))),
         h(P3Grid, {
           items: playlistItems,
           onOpen: function (item) { p3OpenPlaylist(item.playlist, source) },
@@ -196936,21 +196981,12 @@ window.__ModuleLoader__.load({
         playlistsBlock,
       )
 
-      if (state.phase === 'loading') {
-        return h('div', { className: 'mpv3-scroll' }, h('div', { className: 'mpv3-scroll-inner is-static' },
-          h(P3PageHeadFor, { route: props.route, library: props.library, online: props.online, prefs: props.prefs }),
-          h(P3Skeleton, { count: 8 }),
-        ))
-      }
-      if (state.phase === 'error') {
-        return h(P3GridPage, { route: props.route, library: props.library, online: props.online, prefs: props.prefs },
-          p3FailureEmpty({ source: source, error: state.error, retry: function () { setReload(reload + 1) } }),
-        )
-      }
       if (items.length === 0 && playlistItems.length === 0) {
         return h(P3GridPage, { route: props.route, library: props.library, online: props.online, prefs: props.prefs },
-          h(P3Empty, { icon: 'music', title: t('p3.discoverEmpty'), hint: t(source === 'onlineFree' ? 'online.freeDiscoverEmpty' : 'p3.discoverEmptyHint') }),
-          source === 'onlineFree' ? actions : null,
+          state.phase === 'loading' ? h(P3Skeleton, { count: 8 })
+            : state.phase === 'error' ? p3FailureEmpty({ source: source, error: state.error, retry: retry })
+            : h(P3Empty, { icon: 'music', title: t('p3.discoverEmpty'), hint: t(free ? 'online.freeDiscoverEmpty' : 'p3.discoverEmptyHint') }),
+          state.phase !== 'error' ? actions : null,
         )
       }
       if (items.length === 0) {
@@ -196966,7 +197002,7 @@ window.__ModuleLoader__.load({
         playing: props.playing,
         favoriteSet: props.favoriteSet,
         selectedSet: {},
-        resetKey: 'online-discover:' + source + ':' + reload,
+        resetKey: 'online-discover:' + source + ':' + request.batch,
       })
     }
 
@@ -197216,7 +197252,59 @@ window.__ModuleLoader__.load({
       }, [props.route.param, props.route.source])
       var items = p3OnlineTrackList(props.online.playlistSongs)
       var totalCount = Number(props.online.playlistTrackCount) || items.length
+      var guest = props.route.source === 'onlineFree'
+      var pendingQueue = useRef(null)
+      var [queueStatus, setQueueStatus] = useState('')
+      var loadingQueue = queueStatus === 'p3.playlistQueueLoading'
+      useEffect(function () { return function () { pendingQueue.current = null } }, [])
       var canRemove = collection && collection.isOwned === true && p3SourceCaps(props.route.source).playlistTrackMutations === true
+
+      async function playCollection(play) {
+        if (pendingQueue.current) return
+        if (!guest || !props.online.playlistHasMore) { play(items); return }
+        if (!collection) return
+        var id = String(collection.id)
+        var snapshot = p3CollectionNavStore.get().snapshot
+        var intent = p3PlayIntent
+        var job = {}
+        function stillOpen() {
+          var current = onlineStore.get()
+          return p3CollectionNavStore.get().snapshot === snapshot && current.provider === 'onlineFree' && String(current.playlistId) === id
+        }
+        function isCurrent() { return pendingQueue.current === job && p3PlayIntent === intent && stillOpen() }
+        if (!stillOpen()) return
+        pendingQueue.current = job
+        setQueueStatus('p3.playlistQueueLoading')
+        var outcome = ''
+        try {
+          var rows = (props.online.playlistSongs || []).slice()
+          var offset = Number(props.online.playlistNextOffset)
+          for (var pageNo = 0; pageNo < 20; pageNo++) {
+            if (!Number.isSafeInteger(offset) || offset <= 0) break
+            var page = await fetchPlaylistPage('onlineFree', id, offset, false)
+            if (!isCurrent()) return
+            rows = rows.concat(page.songs)
+            if (!page.hasMore) {
+              var full = p3OnlineTrackList(onlineSongsUnique(rows, 'onlineFree'))
+              if (full.length === 0) break
+              play(full)
+              outcome = 'p3.playlistQueueReady'
+              return
+            }
+            if (page.nextOffset <= offset) break
+            offset = page.nextOffset
+          }
+          throw new Error(t('p3.playlistQueueFailed'))
+        } catch (error) {
+          if (isCurrent()) outcome = 'p3.playlistQueueFailed'
+        } finally {
+          if (pendingQueue.current === job) {
+            pendingQueue.current = null
+            setQueueStatus(outcome)
+          }
+        }
+      }
+
       function removeTrack(track) {
         if (!canRemove || !collection) return
         postJson(API + 'online/playlist-remove', {
@@ -197245,10 +197333,10 @@ window.__ModuleLoader__.load({
           eyebrow: t('v2.playlist'),
           title: props.online.playlistName || (collection && collection.name) || t('v2.playlist'),
           coverSrc: collection && (collection.cover || collection.coverUrl) ? p3OnlineCover(collection, props.route.source, 'playlist') : (items[0] ? trackCoverSrc(items[0]) : ''),
-          meta: h('span', null, totalCount + ' ' + t('p3.unitSong')),
+          meta: h('span', null, totalCount + ' ' + t('p3.unitSong'), guest ? h('span', { role: 'status' }, queueStatus ? ' · ' + t(queueStatus) : '') : null),
           actions: h('div', { className: 'mpv3-hero-actions' },
-            h(Button, { variant: 'primary', icon: 'play', onClick: function () { p3PlayAll(items) } }, t('page.playAll')),
-            h(Button, { variant: 'ghost', icon: 'shuffle', onClick: function () { p3ShuffleAll(items) } }, t('p3.shuffle')),
+            h(Button, { variant: 'primary', icon: 'play', disabled: guest && (loadingQueue || (items.length === 0 && !props.online.playlistHasMore)), onClick: function () { return playCollection(p3PlayAll) } }, t(loadingQueue ? 'p3.playlistQueueLoading' : 'page.playAll')),
+            h(Button, { variant: 'ghost', icon: 'shuffle', disabled: guest && (loadingQueue || (items.length === 0 && !props.online.playlistHasMore)), onClick: function () { return playCollection(p3ShuffleAll) } }, t('p3.shuffle')),
             collection && collection.isOwned !== true ? h(P3SubscribeButton, { provider: props.route.source, type: 'playlist', id: collection.id }) : null,
           ),
         }),
@@ -198520,7 +198608,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'mpv3-viewbar' },
         tabRow,
         h('div', { className: 'mpv3-grow' }),
-        tracks.length > 0 ? h(IconButton, { icon: 'play', size: 16, title: t('page.playAll'), onClick: function () { p3PlayAll(tracks) } }) : null,
+        tracks.length > 0 && !(source === 'onlineFree' && route.page === 'playlist') ? h(IconButton, { icon: 'play', size: 16, title: t('page.playAll'), onClick: function () { p3PlayAll(tracks) } }) : null,
         !(source === 'onlineFree' && active === 'songs') ? h('div', { className: 'mpv3-menu-anchor', ref: sortRef },
           h(IconButton, { icon: 'sort', size: 16, title: t('page.sort'), onClick: function () { setSortOpen(!sortOpen) } }),
           h(P3Menu, { open: sortOpen, anchor: sortRef.current, items: sortItems, align: 'right', onSelect: pickSort, onClose: function () { setSortOpen(false) } }),
@@ -198534,6 +198622,8 @@ window.__ModuleLoader__.load({
     }
 
     function P3Content(props) {
+      // Keep the displayed guest recommendations when navigating into a card and back.
+      var guestDiscover = useRef(null)
       var route = useStore(p3RouteStore)
       var collection = useStore(p3CollectionNavStore)
       var selection = useStore(selectionStore)
@@ -198569,6 +198659,7 @@ window.__ModuleLoader__.load({
         ) : null,
         h(P3PageSwitch, {
           route: route,
+          guestDiscover: guestDiscover,
           collection: collection.snapshot && collection.snapshot.stack.length > 0 ? collection.snapshot.stack[collection.snapshot.stack.length - 1] : null,
           library: props.library,
           online: props.online,

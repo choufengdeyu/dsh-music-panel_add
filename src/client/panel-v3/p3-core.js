@@ -441,8 +441,10 @@ function p3ActivePlaylistContext() {
   return p3PlaylistDescriptor({ id: id, name: name }, route.source)
 }
 
+var p3PlayIntent = 0
 function p3PlayList(list, index) {
   if (!list || list.length === 0) return
+  p3PlayIntent += 1
   var at = Math.max(0, Math.min(Number(index) || 0, list.length - 1))
   // 从歌单页开始播放时给每首歌带上来源歌单，定位时回到这张歌单；
   // 队列/播放状态会原样保存这个字段，重启后也能定位。
@@ -954,8 +956,8 @@ function P3List(props) {
   }, [props.resetKey])
 
   useEffect(function () {
-    if (!focusPath && items[0]) setFocusPath(items[0].path)
-  }, [items.length])
+    if (items[0] && !items.some(function (item) { return item.path === focusPath })) setFocusPath(items[0].path)
+  }, [items, focusPath])
 
   function focusIndex(event) {
     var index = 0

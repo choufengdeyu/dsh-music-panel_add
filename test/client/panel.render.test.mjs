@@ -52,6 +52,10 @@ global.document = {
 
 if (typeof global.navigator === 'undefined') global.navigator = { language: 'zh-CN' }
 
+const testHooks = {
+  state: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
+  effect() {},
+}
 const React = {
   createElement: (type, props, ...children) => {
     const next = props ? { ...props } : {}
@@ -59,8 +63,8 @@ const React = {
     if (kids.length > 0) next.children = kids.length === 1 ? kids[0] : kids
     return { type, props: next, children: kids }
   },
-  useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
-  useEffect() {},
+  useState: (initial) => testHooks.state(initial),
+  useEffect: (effect, deps) => testHooks.effect(effect, deps),
   useLayoutEffect() {},
   useRef: (initial) => ({ current: initial }),
   useMemo: (factory) => factory(),
@@ -598,8 +602,98 @@ assert.ok(textOf(onlineSearch).includes('Online Song'), 'online song search rend
   internals.p3SelectBrowseTab('discover')
   assert.equal(internals.p3RouteStore.get().page, 'discover')
   const discover = textOf(panel())
-  assert.ok(discover.includes('网易云新歌推荐'))
+  assert.ok(discover.includes('在线音乐推荐'))
   assert.ok(!discover.includes('私人 FM'))
+
+  // Exercise the discover effect with a controlled Host, using the same component as the panel.
+  const originalState = testHooks.state
+  const originalEffect = testHooks.effect
+  const originalFetch = global.fetch
+  const originalPlay = internals.player.playList
+  let discoverState, discoverRequest, pendingEffect, played
+  let failedBatch = false
+  let holdPlaylistPage = null
+  const batches = []
+  testHooks.state = (initial) => {
+    if (initial && Object.hasOwn(initial, 'nextBatch')) {
+      discoverState ??= initial
+      return [discoverState, (next) => { discoverState = typeof next === 'function' ? next(discoverState) : next }]
+    }
+    if (initial && Object.hasOwn(initial, 'batch')) {
+      discoverRequest ??= initial
+      return [discoverRequest, (next) => { discoverRequest = next }]
+    }
+    return originalState(initial)
+  }
+  testHooks.effect = (effect, deps) => {
+    if (deps?.[0] === 'onlineFree' && deps[1] === discoverRequest && discoverRequest) pendingEffect = effect
+  }
+  global.fetch = async (raw) => {
+    const url = new URL(raw, 'http://127.0.0.1')
+    if (url.pathname.endsWith('/online/discover')) {
+      const batch = url.searchParams.get('batch')
+      batches.push(batch)
+      if (batch === '1' && !failedBatch) {
+        failedBatch = true
+        return Response.json({ ok: false }, { status: 502 })
+      }
+      return Response.json({ ok: true, nextBatch: Number(batch) + 1, songs: [], playlists: [{ id: batch === '0' ? '10' : '11', name: '公开歌单 ' + batch, trackCount: 2 }] })
+    }
+    assert.ok(url.pathname.endsWith('/online/playlist-songs'))
+    assert.equal(url.searchParams.get('provider'), 'onlineFree')
+    assert.equal(url.searchParams.get('id'), '11')
+    assert.equal(url.searchParams.get('offset'), '1')
+    if (holdPlaylistPage) await holdPlaylistPage
+    return Response.json({ ok: true, hasMore: false, nextOffset: 2, songs: [{ provider: 'onlineFree', id: '22', title: '第二首' }] })
+  }
+  function findButton(tree, label) {
+    let button
+    walk(expand(tree), (node) => { if (node.type === 'button' && textOf(node).trim() === label) button = node })
+    assert.ok(button, 'button exists: ' + label)
+    return button
+  }
+  let cleanup
+  async function settleDiscover() {
+    textOf(panel())
+    cleanup?.()
+    cleanup = pendingEffect()
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  try {
+    await settleDiscover()
+    assert.ok(textOf(panel()).includes('音乐歌单'))
+    findButton(panel(), '换一批').props.onClick()
+    await settleDiscover()
+    assert.ok(textOf(panel()).includes('公开歌单 0'), 'refresh failure keeps previous cards')
+    findButton(panel(), '重试').props.onClick()
+    await settleDiscover()
+    assert.deepEqual(batches, ['0', '1', '1'])
+    nodesWithClass(panel(), 'mpv3-card').find((card) => textOf(card).includes('公开歌单 1')).props.onClick()
+    assert.equal(internals.p3RouteStore.get().page, 'playlist')
+    assert.equal(internals.p3RouteStore.get().source, 'onlineFree')
+    internals.onlineStore.set({ provider: 'onlineFree', playlistId: '11', playlistPhase: 'ready', playlistHasMore: true, playlistNextOffset: 1, playlistSongs: [{ provider: 'onlineFree', id: '21', title: '第一首' }] })
+    internals.player.playList = (queue) => { played = queue }
+    await findButton(panel(), '播放全部').props.onClick()
+    assert.deepEqual(played.map((track) => track.onlineId), ['21', '22'], 'play all queues pages that are not loaded in the view')
+    assert.ok(played.every((track) => track.sourcePlaylist.id === '11'), 'queued songs can locate the source playlist')
+
+    let releasePlaylistPage
+    holdPlaylistPage = new Promise((resolve) => { releasePlaylistPage = resolve })
+    const pendingPlay = findButton(panel(), '播放全部').props.onClick()
+    const firstRow = nodesWithClass(panel(), 'mpv3-row')[0]
+    firstRow.props.onDoubleClick({ target: { closest: () => null } })
+    assert.deepEqual(played.map((track) => track.onlineId), ['21'])
+    releasePlaylistPage()
+    await pendingPlay
+    assert.deepEqual(played.map((track) => track.onlineId), ['21'], 'a late playlist page must not override a newer song choice')
+    internals.p3GoBack()
+  } finally {
+    cleanup?.()
+    testHooks.state = originalState
+    testHooks.effect = originalEffect
+    global.fetch = originalFetch
+    internals.player.playList = originalPlay
+  }
 
   internals.p3RouteStore.set({ page: 'search', query: 'Guest' })
   internals.onlineStore.set({ provider: 'onlineFree', phase: 'error', error: 'unavailable' })

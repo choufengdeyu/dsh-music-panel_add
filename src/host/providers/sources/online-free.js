@@ -47,6 +47,10 @@ const GD_SOURCES = ['joox', 'tidal', 'netease']
 const SEARCH_LIMIT = 30
 const HOT_CHART_ID = '3778678'
 const HOT_CHART_LIMIT = 30
+const DISCOVER_SONG_LIMIT = 12
+const DISCOVER_PLAYLIST_LIMIT = 6
+const PLAYLIST_PAGE_LIMIT = 100
+export const ONLINE_FREE_BATCH_COUNT = 4
 
 const audioHosts = {
   netease: /^m(?:\d{1,3}c?)?\.music\.126\.net$/,
@@ -259,25 +263,71 @@ export function createOnlineFreeSource({ fetchFn = (...args) => globalThis.fetch
     id: ONLINE_FREE_ID,
     kind: 'online',
     displayName: 'Online Free',
-    capabilities: capabilities({ search: true, playback: true, lyrics: true, recommendations: true }),
+    capabilities: capabilities({ search: true, playback: true, lyrics: true, recommendations: true, playlistSongs: true }),
     requiresAccount: false,
     loginMethods: [],
     qualityLevels: [],
     searchPage,
-    async dailySongs() {
-      // Public new-song picks, not the account's personalized daily feed.
-      const limit = 12
+    async dailySongs(_ctx, batch = 0) {
+      // The anonymous feed ignores offset and can move songs when limit changes.
+      // Read the same bounded window for every batch before slicing unique IDs.
+      const limit = DISCOVER_SONG_LIMIT * ONLINE_FREE_BATCH_COUNT
+      const start = batch * DISCOVER_SONG_LIMIT
       const body = await netease('/api/personalized/newsong', { limit })
       if (!Array.isArray(body.result)) {
         throw new MusicError('Online Free: invalid new-song response', { code: 'invalid-response' })
       }
       const songs = new Map()
-      for (const entry of body.result) {
+      for (const entry of body.result.slice(0, limit)) {
         const song = entry?.song && mapSong(entry.song)
         if (song && !songs.has(song.id)) songs.set(song.id, song)
-        if (songs.size === limit) break
       }
-      return [...songs.values()]
+      return [...songs.values()].slice(start, start + DISCOVER_SONG_LIMIT)
+    },
+    async recommendedCollections(_ctx, size = DISCOVER_PLAYLIST_LIMIT, batch = 0) {
+      const limit = Number.isSafeInteger(size) ? Math.max(1, Math.min(DISCOVER_PLAYLIST_LIMIT, size)) : DISCOVER_PLAYLIST_LIMIT
+      const { playlists } = await netease('/api/playlist/list', { cat: '全部', order: 'hot', limit, offset: batch * limit })
+      if (!Array.isArray(playlists)) {
+        throw new MusicError('Online Free: invalid playlist list response', { code: 'invalid-response' })
+      }
+      const collections = new Map()
+      for (const row of playlists) {
+        const id = songId(row?.id)
+        const name = text(row?.name).trim()
+        if (!id || !name || row.privacy !== 0 || !Number.isSafeInteger(row.trackCount) || row.trackCount < 1 || collections.has(id)) continue
+        const playCount = Number.isSafeInteger(row.playCount) && row.playCount >= 0 ? row.playCount : 0
+        collections.set(id, { provider: ONLINE_FREE_ID, id, name, coverUrl: '', trackCount: row.trackCount, playCount, addable: false })
+        if (collections.size === limit) break
+      }
+      return [...collections.values()]
+    },
+    async playlistSongsPage(rawId, _ctx, page) {
+      // List cards and detail both use the native NetEase playlist ID.
+      const id = songId(rawId)
+      if (!id) throw new MusicError('Online Free: invalid playlist ID', { code: 'invalid-response' })
+      const limit = Number.isSafeInteger(page?.limit) ? Math.max(1, Math.min(PLAYLIST_PAGE_LIMIT, page.limit)) : PLAYLIST_PAGE_LIMIT
+      const offset = Number.isSafeInteger(page?.offset) ? Math.max(0, page.offset) : 0
+      // v6 exposes ordered track IDs even when it expands only the first 10 song rows.
+      const { playlist } = await netease('/api/v6/playlist/detail', { id, n: 1000, s: 0 })
+      if (songId(playlist?.id) !== id || playlist.privacy !== 0 || !Array.isArray(playlist.trackIds)) {
+        throw new MusicError('Online Free: invalid public playlist response', { code: 'invalid-response' })
+      }
+      const positions = playlist.trackIds.slice(offset, offset + limit)
+      const ids = [...new Set(positions.map((row) => songId(row?.id)).filter(Boolean))]
+      const nextOffset = offset + positions.length
+      const songs = []
+      if (ids.length > 0) {
+        const body = await netease('/api/song/detail/', { ids: `[${ids.join(',')}]` })
+        if (!Array.isArray(body.songs)) {
+          throw new MusicError('Online Free: invalid playlist song response', { code: 'invalid-response' })
+        }
+        const rows = new Map(body.songs.map(mapSong).filter(Boolean).map((song) => [song.id, song]))
+        for (const songId of ids) if (rows.has(songId)) songs.push(rows.get(songId))
+      }
+      return {
+        name: text(playlist.name).trim(), cover: '', trackCount: playlist.trackIds.length, songs,
+        hasMore: positions.length > 0 && nextOffset < playlist.trackIds.length, nextOffset,
+      }
     },
     async songs(_ctx, size) {
       const limit = Number.isFinite(size) ? Math.max(1, Math.min(HOT_CHART_LIMIT, Math.trunc(size))) : HOT_CHART_LIMIT
