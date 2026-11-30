@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
   factory: function (require) {
     'use strict'
     var APP_VERSION = "0.49.0"
-    var CLIENT_BUILD = "a5f053604135"
+    var CLIENT_BUILD = "13a9915b8f86"
 
     // ── src/client/app/runtime.js
     /**
@@ -195027,6 +195027,14 @@ window.__ModuleLoader__.load({
 
     function p3InitNav() {
       var nav = p3ReadStoredNav()
+      // Restore old standalone JOOX views under Online Free without changing track IDs.
+      if (nav.browse.source === 'joox') {
+        nav.browse.source = 'onlineFree'
+        nav.browse.tab = 'songs'
+        nav.search.returnTab = 'songs'
+        nav.collection = null
+      }
+      if (nav.search.source === 'joox') nav.search.source = 'onlineFree'
       if (nav.search.open && String(nav.search.query || '').trim() === '') nav.search.open = false
       p3BrowseStore.set(nav.browse)
       p3SearchStore.set(nav.search)
@@ -195162,6 +195170,7 @@ window.__ModuleLoader__.load({
     }
 
     function p3SwitchSource(source) {
+      if (source === 'joox') source = 'onlineFree'
       var browse = p3BrowseStore.get()
       var search = p3SearchStore.get()
       var snapshot = p3CollectionNavStore.get().snapshot
@@ -195234,7 +195243,8 @@ window.__ModuleLoader__.load({
         }
       })
       Object.keys(providers).forEach(function (id) {
-        if (seen[id] === true || id === 'local') return
+        // JOOX is playable through Online Free, not a separate browse option.
+        if (seen[id] === true || id === 'local' || id === 'joox') return
         list.push({ id: id, name: sourceLabelOf(id), short: sourceLabelOf(id), local: false })
       })
       return list

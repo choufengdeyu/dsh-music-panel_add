@@ -572,7 +572,11 @@ assert.ok(textOf(onlineSearch).includes('Online Song'), 'online song search rend
   internals.onlineStore.set({ providers: { netease }, providersPhase: 'ready' })
   const settings = (onClose) => internals.SettingsSheet({ open: true, initialTab: 'online', onClose })
   assert.ok(!textOf(settings(() => {})).includes('在线免费'), 'only show the entry for a registered source')
-  internals.onlineStore.set({ providers: { netease, onlineFree } })
+  const joox = { displayName: 'JOOX (GD)', requiresAccount: false, loginMethods: [], capabilities: { search: true, playback: true, lyrics: true } }
+  internals.onlineStore.set({ providers: { netease, onlineFree, joox } })
+  const visibleSources = internals.p3SourceList().map((item) => item.id)
+  assert.ok(visibleSources.includes('onlineFree') && visibleSources.includes('netease'))
+  assert.ok(!visibleSources.includes('joox'), 'JOOX is not a standalone source in the menu')
   let closed = false
   const sheet = settings(() => { closed = true })
   const cards = nodesWithClass(sheet, 'mp-online-card')
@@ -619,6 +623,9 @@ assert.ok(textOf(onlineSearch).includes('Online Song'), 'online song search rend
   assert.ok(!classesOf(guestSearch).has('mpv3-search-artist'), 'guest search has no artist detail route')
   assert.ok(!classesOf(guestSearch).has('mpv3-artist-link'), 'guest artists are plain text')
   assert.equal(nodesWithClass(guestSearch, 'mpv3-row-album')[0].type, 'span', 'guest albums are plain text')
+  internals.p3SwitchSource('local')
+  internals.p3SwitchSource('joox')
+  assert.equal(internals.p3BrowseStore.get().source, 'onlineFree', 'navigation from a JOOX track stays in Online Free')
   internals.p3SwitchSource('local')
 }
 
@@ -777,6 +784,18 @@ assert.equal(internals.p3RouteStore.get().query, '', 'collection projection has 
 internals.p3GoBack()
 assert.equal(internals.p3RouteStore.get().page, 'search', 'restored collection returns to search')
 assert.equal(internals.p3RouteStore.get().query, 'Alpha', 'restored search keeps the submitted query')
+internals.p3SelectBrowseTab('songs')
+
+window.localStorage.setItem('music.ui.v4', JSON.stringify({
+  v: 4, browse: { source: 'joox', tab: 'recent' },
+  search: { open: true, source: 'joox', query: 'Alpha', submittedQuery: 'Alpha' },
+}))
+internals.p3InitNav()
+assert.equal(internals.p3BrowseStore.get().source, 'onlineFree', 'old JOOX navigation opens Online Free')
+assert.equal(internals.p3BrowseStore.get().tab, 'songs')
+assert.equal(internals.p3RouteStore.get().source, 'onlineFree', 'restored search uses the merged source')
+assert.equal(internals.p3RouteStore.get().query, 'Alpha')
+internals.p3SwitchSource('local')
 internals.p3SelectBrowseTab('songs')
 
 const multiArtistRow = internals.P3Row({

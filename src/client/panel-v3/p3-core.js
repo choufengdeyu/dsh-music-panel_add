@@ -53,7 +53,8 @@ function p3SourceList() {
     }
   })
   Object.keys(providers).forEach(function (id) {
-    if (seen[id] === true || id === 'local') return
+    // JOOX is playable through Online Free, not a separate browse option.
+    if (seen[id] === true || id === 'local' || id === 'joox') return
     list.push({ id: id, name: sourceLabelOf(id), short: sourceLabelOf(id), local: false })
   })
   return list

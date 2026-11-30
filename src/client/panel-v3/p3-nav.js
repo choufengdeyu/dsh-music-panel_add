@@ -333,6 +333,14 @@ function p3LegacyCollectionDescriptor(type, source, param) {
 
 function p3InitNav() {
   var nav = p3ReadStoredNav()
+  // Restore old standalone JOOX views under Online Free without changing track IDs.
+  if (nav.browse.source === 'joox') {
+    nav.browse.source = 'onlineFree'
+    nav.browse.tab = 'songs'
+    nav.search.returnTab = 'songs'
+    nav.collection = null
+  }
+  if (nav.search.source === 'joox') nav.search.source = 'onlineFree'
   if (nav.search.open && String(nav.search.query || '').trim() === '') nav.search.open = false
   p3BrowseStore.set(nav.browse)
   p3SearchStore.set(nav.search)
@@ -468,6 +476,7 @@ function p3GoBack() {
 }
 
 function p3SwitchSource(source) {
+  if (source === 'joox') source = 'onlineFree'
   var browse = p3BrowseStore.get()
   var search = p3SearchStore.get()
   var snapshot = p3CollectionNavStore.get().snapshot
