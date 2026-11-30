@@ -1654,6 +1654,9 @@ function P3VideoLinkPage(props) {
       if (pending.current === request) {
         var code = error.body && error.body.error && error.body.error.code
         var message = {
+          BAD_VIDEO_URL: t('video.badLink'),
+          BAD_CID: t('video.partUnavailable'),
+          VIDEO_METADATA_FAILED: t('video.metadataUnavailable'),
           FFMPEG_UNAVAILABLE: t('video.ffmpegMissing'),
           VIDEO_DURATION_MISMATCH: t('video.durationMismatch'),
           VIDEO_IMPORT_BUSY: t('video.importBusy'),
@@ -1700,6 +1703,7 @@ function P3VideoLinkPage(props) {
     })
   }
 
+  var part = video && video.parts.find(function (entry) { return entry.cid === cid })
   return h(P3GridPage, props,
     h('div', { className: 'mpv3-section' },
       h('p', { className: 'mpv3-contact-hint' }, t('video.intro')),
@@ -1742,7 +1746,8 @@ function P3VideoLinkPage(props) {
     failure ? h('p', { className: 'mpv3-contact-hint', role: 'alert' }, failure) : null,
     h('div', { className: 'mpv3-hrow' },
       h('span', { ref: readyStatus, tabIndex: -1, role: 'status' }, busy ? t(busy === 'resolve' ? 'video.resolving' : 'video.importing')
-        : track ? t('video.ready', { title: track.title }) : cancelled ? t('video.cancelled') : null),
+        : track ? t('video.ready', { title: track.title }) : cancelled ? t('video.cancelled')
+        : part ? t('video.partResolved', { page: part.page, title: part.title, duration: fmtClock(part.durationSec) }) : null),
       busy ? h(Button, { onClick: cancel }, t('video.cancel')) : null,
     ),
     track ? h(Button, { variant: 'primary', icon: 'play', onClick: function () { p3PlayList([track], 0) } }, t('video.play')) : null,

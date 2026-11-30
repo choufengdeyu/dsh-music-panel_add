@@ -71,18 +71,26 @@ const route = createRoutes({
     extractTimeout: 2000, spawnFfmpeg,
     fetcher: async (url, init) => {
       fetches++
-      assert.equal(url.href, `https://api.bilibili.com/x/web-interface/view?bvid=${bvid}`)
+      const isPartList = url.pathname === '/x/player/pagelist'
+      assert.equal(url.href, `https://api.bilibili.com${isPartList ? '/x/player/pagelist' : '/x/web-interface/view'}?bvid=${bvid}`)
       assert.equal(init.credentials, 'omit')
       assert.equal(init.redirect, 'error')
       assert.deepEqual(init.headers, { accept: 'application/json' })
-      if (metadataMode === 'oversize') return new Response(' '.repeat(512 * 1024 + 1))
+      const parts = [{ cid: 9002, page: 2, part: 'Second', duration: audioSeconds }, { cid: 9001, page: 1, part: 'First', duration: 2 }]
+      if (metadataMode === 'oversize' || (metadataMode === 'fallback' && !isPartList)) {
+        return Response.json({ code: 0, data: { bvid, pages: parts, largeExtraField: 'x'.repeat(1_680_000) } })
+      }
+      if (isPartList) {
+        assert.equal(metadataMode, 'fallback')
+        return Response.json({ code: 0, data: parts })
+      }
       if (metadataMode === 'wait') return await new Promise((_, reject) => {
         init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true })
         metadataStarted(init.signal)
       })
       return Response.json({ code: 0, data: {
         bvid, title: 'Video', owner: { name: 'Uploader' },
-        pages: [{ cid: 9002, page: 2, part: 'Second', duration: audioSeconds }, { cid: 9001, page: 1, part: 'First', duration: 2 }],
+        pages: parts,
       } })
     },
   },
@@ -115,6 +123,16 @@ try {
     ],
   } })
   assert.equal((await (await fetch(origin + source(`https://bilibili.com/video/${bvid}`))).json()).video.selectedCid, '9001')
+  metadataMode = 'fallback'
+  const beforeFallback = fetches
+  const fallback = await (await fetch(origin + link)).json()
+  assert.equal(fetches - beforeFallback, 2)
+  assert.equal(fallback.ok, true)
+  assert.equal(fallback.video.title, bvid, 'do not use a part title as the title of a multipart video')
+  assert.equal(fallback.video.selectedCid, '9002')
+  assert.deepEqual(fallback.video.parts.map((part) => part.cid), ['9001', '9002'])
+  await code(await fetch(origin + source(`https://bilibili.com/video/${bvid}?p=3`)), 400, 'BAD_CID')
+  await code(await sameUpload(binary, importPath.replace('9002', '9003')), 400, 'BAD_CID')
   metadataMode = 'oversize'
   await code(await fetch(origin + link), 502, 'VIDEO_METADATA_FAILED')
   metadataMode = 'wait'
@@ -213,7 +231,10 @@ try {
   assert.equal((await (await fetch(origin + '/music/state')).json()).state, null)
 
   ffmpegMode = 'success'
-  assert.equal((await sameUpload()).status, 200)
+  metadataMode = 'fallback'
+  const fallbackImport = await sameUpload()
+  assert.equal(fallbackImport.status, 200)
+  assert.equal((await fallbackImport.json()).track.path, imported.track.path, 'fallback retains the same audio identity')
   assert.equal((await jsonPost('/music/online/cache', { category: 'audio' })).status, 200)
   await code(await fetch(origin + trackStream), 404, 'NOT_FOUND')
   assert.equal((await sameUpload()).status, 200)

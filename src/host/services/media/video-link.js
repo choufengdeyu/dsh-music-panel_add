@@ -49,15 +49,16 @@ const textOf = (value) => typeof value === 'string' ? value.trim().slice(0, 500)
 
 export async function fetchVideoMetadata(bvid, { fetcher = globalThis.fetch, signal } = {}) {
   if (!validBvid(bvid)) throw new VideoImportError(400, 'BAD_BVID', 'BV 号无效')
-  const api = new URL('https://api.bilibili.com/x/web-interface/view')
-  api.searchParams.set('bvid', bvid)
   const timeout = AbortSignal.timeout(8000)
   const options = {
     method: 'GET', credentials: 'omit', redirect: 'error',
     headers: { accept: 'application/json' },
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   }
-  try {
+  const oversized = Symbol('oversized metadata')
+  async function readMetadata(path) {
+    const api = new URL(path, 'https://api.bilibili.com')
+    api.searchParams.set('bvid', bvid)
     const response = await fetcher(api, options)
     if (!response.ok || !response.body) {
       await response.body?.cancel()
@@ -67,17 +68,31 @@ export async function fetchVideoMetadata(bvid, { fetcher = globalThis.fetch, sig
     const chunks = []
     for await (const chunk of response.body) {
       size += chunk.length
-      if (size > MAX_METADATA) throw new Error('metadata too large')
+      if (size > MAX_METADATA) return oversized
       chunks.push(chunk)
     }
-    const { code, data } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-    if (code !== 0 || data?.bvid !== bvid || !Array.isArray(data.pages) || !data.pages.length) {
-      throw new Error('invalid video metadata')
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  }
+  try {
+    const view = await readMetadata('/x/web-interface/view')
+    let rows, title, artist
+    if (view === oversized) {
+      // Full details may contain large unrelated fields. Keep the decoded-byte
+      // limit and use the dedicated, BV-scoped public parts endpoint instead.
+      const list = await readMetadata('/x/player/pagelist')
+      if (list?.code !== 0) throw new Error('invalid parts response')
+      rows = list.data
+    } else {
+      if (view?.code !== 0 || view.data?.bvid !== bvid) throw new Error('invalid video metadata')
+      rows = view.data.pages
+      title = textOf(view.data.title)
+      artist = textOf(view.data.owner?.name)
     }
+    if (!Array.isArray(rows) || !rows.length) throw new Error('missing video parts')
     const parts = []
     const cids = new Set()
     const pages = new Set()
-    for (const part of data.pages) {
+    for (const part of rows) {
       const cid = typeof part?.cid === 'string' || typeof part?.cid === 'number' ? String(part.cid) : ''
       const page = part?.page
       const durationSec = part?.duration
@@ -88,7 +103,7 @@ export async function fetchVideoMetadata(bvid, { fetcher = globalThis.fetch, sig
       pages.add(page)
     }
     parts.sort((a, b) => a.page - b.page)
-    return { bvid, title: textOf(data.title) || bvid, artist: textOf(data.owner?.name), parts }
+    return { bvid, title: title || (parts.length === 1 ? parts[0].title : bvid), artist: artist || '', parts }
   } catch {
     if (signal?.aborted) throw signal.reason
     throw new VideoImportError(502, 'VIDEO_METADATA_FAILED', '无法读取 Bilibili 公开视频信息')

@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
   factory: function (require) {
     'use strict'
     var APP_VERSION = "0.49.0"
-    var CLIENT_BUILD = "6d2d1aad6b49"
+    var CLIENT_BUILD = "37c635c3693c"
 
     // ── src/client/app/runtime.js
     /**
@@ -9303,6 +9303,10 @@ window.__ModuleLoader__.load({
         'video.play': '播放音频',
         'video.cancel': '取消',
         'video.cancelled': '已取消，可重试。',
+        'video.partResolved': '已识别 P{page}：{title}（时长 {duration}）。尚未提取音频，请选择此分 P 的本地视频。',
+        'video.badLink': '请输入完整的 B 站 HTTPS BV 视频链接。',
+        'video.partUnavailable': '没有找到链接或当前选择指定的分 P，请核对链接或重新解析。',
+        'video.metadataUnavailable': '暂时无法读取 B 站的公开分 P 信息，请稍后重试。',
         'video.resolveFailed': '未能读取分 P。请检查链接是否为公开的完整 BV 地址，再试一次。',
         'video.importFailed': '未能缓存音频。请确认文件完整、包含可读取的音轨，然后重试。',
         'video.emptyFile': '文件为空，请选择对应分 P 的完整视频。',
@@ -10500,6 +10504,10 @@ window.__ModuleLoader__.load({
         'video.play': 'Play audio',
         'video.cancel': 'Cancel',
         'video.cancelled': 'Cancelled. You can try again.',
+        'video.partResolved': 'Found P{page}: {title} (duration: {duration}). No audio has been extracted. Choose the local video for this part.',
+        'video.badLink': 'Enter a full HTTPS link to a Bilibili BV video.',
+        'video.partUnavailable': 'The requested video part could not be found. Check the link or resolve it again.',
+        'video.metadataUnavailable': 'Bilibili’s public part information is temporarily unavailable. Try again shortly.',
         'video.resolveFailed': 'Could not read video parts. Check that the full BV link is public and try again.',
         'video.importFailed': 'Could not cache audio. Check that the file is complete and contains an accessible audio track, then try again.',
         'video.emptyFile': 'The file is empty. Choose the complete video for this part.',
@@ -198065,6 +198073,9 @@ window.__ModuleLoader__.load({
           if (pending.current === request) {
             var code = error.body && error.body.error && error.body.error.code
             var message = {
+              BAD_VIDEO_URL: t('video.badLink'),
+              BAD_CID: t('video.partUnavailable'),
+              VIDEO_METADATA_FAILED: t('video.metadataUnavailable'),
               FFMPEG_UNAVAILABLE: t('video.ffmpegMissing'),
               VIDEO_DURATION_MISMATCH: t('video.durationMismatch'),
               VIDEO_IMPORT_BUSY: t('video.importBusy'),
@@ -198111,6 +198122,7 @@ window.__ModuleLoader__.load({
         })
       }
 
+      var part = video && video.parts.find(function (entry) { return entry.cid === cid })
       return h(P3GridPage, props,
         h('div', { className: 'mpv3-section' },
           h('p', { className: 'mpv3-contact-hint' }, t('video.intro')),
@@ -198153,7 +198165,8 @@ window.__ModuleLoader__.load({
         failure ? h('p', { className: 'mpv3-contact-hint', role: 'alert' }, failure) : null,
         h('div', { className: 'mpv3-hrow' },
           h('span', { ref: readyStatus, tabIndex: -1, role: 'status' }, busy ? t(busy === 'resolve' ? 'video.resolving' : 'video.importing')
-            : track ? t('video.ready', { title: track.title }) : cancelled ? t('video.cancelled') : null),
+            : track ? t('video.ready', { title: track.title }) : cancelled ? t('video.cancelled')
+            : part ? t('video.partResolved', { page: part.page, title: part.title, duration: fmtClock(part.durationSec) }) : null),
           busy ? h(Button, { onClick: cancel }, t('video.cancel')) : null,
         ),
         track ? h(Button, { variant: 'primary', icon: 'play', onClick: function () { p3PlayList([track], 0) } }, t('video.play')) : null,
