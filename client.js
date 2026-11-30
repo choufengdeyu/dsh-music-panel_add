@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
   factory: function (require) {
     'use strict'
     var APP_VERSION = "0.49.0"
-    var CLIENT_BUILD = "c9f2e38bc4ba"
+    var CLIENT_BUILD = "c052fff50bfc"
 
     // ── src/client/app/runtime.js
     /**
@@ -7055,11 +7055,10 @@ window.__ModuleLoader__.load({
         'online.loggedIn': '已登录',
         'online.providerFree': '在线免费',
         'online.noAccount': '无需登录',
-        'online.freeHint': '浏览网易云热歌榜和推荐歌单，或按歌名、歌手搜索。部分歌曲可能没有可用音源。',
+        'online.freeHint': '浏览网易云热歌榜，或按歌名、歌手搜索。部分歌曲可能没有可用音源。',
         'online.openFree': '浏览歌曲',
         'online.freeChart': '网易云热歌榜',
         'online.freeRecentHint': '在顶栏输入歌名或歌手，按回车开始搜索。',
-        'online.freeDiscover': '推荐歌单',
         'online.platforms': '平台',
         'online.externalOnly': '该平台暂不支持在应用内登录；请使用平台自己的播放器。',
         'online.loggedOut': '未登录',
@@ -7748,11 +7747,10 @@ window.__ModuleLoader__.load({
         'online.loggedIn': 'Signed in',
         'online.providerFree': 'Online Free',
         'online.noAccount': 'No sign-in needed',
-        'online.freeHint': 'Browse the NetEase hot chart and recommended playlists, or search by song or artist. Some tracks may be unavailable.',
+        'online.freeHint': 'Browse the NetEase hot chart, or search by song or artist. Some tracks may be unavailable.',
         'online.openFree': 'Browse songs',
         'online.freeChart': 'NetEase hot chart',
         'online.freeRecentHint': 'Enter a song or artist in the top bar and press Enter.',
-        'online.freeDiscover': 'Recommended playlists',
         'online.platforms': 'Platforms',
         'online.externalOnly': 'This platform cannot sign in inside the app; use its own player.',
         'online.loggedOut': 'Signed out',
@@ -195286,7 +195284,7 @@ window.__ModuleLoader__.load({
         tabs = ['songs', 'albums', 'artists', 'folders', 'favorites', 'playlists', 'stats']
         return tabs
       }
-      if (source === 'onlineFree') return ['songs', 'discover', 'recent']
+      if (source === 'onlineFree') return ['songs', 'recent']
       if (caps.userPlaylists === true) tabs.push('playlists')
       if (caps.recommendations === true) tabs.push('discover')
       tabs.push('recent')
@@ -196315,8 +196313,6 @@ window.__ModuleLoader__.load({
           : (onlineStore.get().playlists || []).length + ' ' + t('p3.unitPlaylist')
       } else if (page === 'stats') {
         count = ''
-      } else if (page === 'discover') {
-        if (source === 'onlineFree') title = t('online.freeDiscover')
       } else if (page === 'recent') {
         var recent = p3OnlineHistory(source)
         count = recent.length + ' ' + t('p3.unitSong')
@@ -196901,9 +196897,8 @@ window.__ModuleLoader__.load({
           playlist: playlist,
         }
       })
-      // 匿名「在线免费」源只提供推荐歌单，没有私人 FM，不展示会失败的按钮。
       var actions = h('div', { className: 'mpv3-more' },
-        source === 'onlineFree' ? null : h(Button, { variant: 'ghost', disabled: fmBusy, onClick: startFm }, fmBusy ? t('p3.loadingMore') : t('p3.personalFm')),
+        h(Button, { variant: 'ghost', disabled: fmBusy, onClick: startFm }, fmBusy ? t('p3.loadingMore') : t('p3.personalFm')),
         h(Button, { variant: 'ghost', onClick: function () { setReload(reload + 1) } }, t('page.refresh')),
       )
       var playlistsBlock = playlistItems.length > 0 ? h('div', { className: 'mpv3-discover-playlists' },

@@ -229,7 +229,7 @@ test('registered Host search, lyrics, audio and account/cache routes keep a sepa
     { ok: true, match: null, persisted: false })
 
   const row = expectStatus(await call('/online/providers'), 200).providers.onlineFree
-  assert.deepEqual(Object.entries(row.capabilities).filter(([, enabled]) => enabled).map(([what]) => what).sort(), ['lyrics', 'playback', 'playlistSongs', 'recommendations', 'search'])
+  assert.deepEqual(Object.entries(row.capabilities).filter(([, enabled]) => enabled).map(([what]) => what).sort(), ['lyrics', 'playback', 'search'])
   assert.deepEqual([row.displayName, row.status, row.requiresAccount, row.user, row.loginMethods, row.qualityLevels],
     ['Online Free', 'anonymous', false, null, [], []])
   assert.equal(JSON.stringify(row).includes('private'), false)
@@ -262,40 +262,6 @@ test('registered Host search, lyrics, audio and account/cache routes keep a sepa
   assert.deepEqual(expectStatus(await call(`/online/quality?provider=onlineFree&id=${id}`), 200), { ok: true, quality: '', playable: null })
   assert.deepEqual(expectStatus(await call('/online/check-playable', 'POST', { body: { provider: anonymous, ids: [id] } }), 200).playable, {})
   assert.equal((await call(`/online/cover?provider=onlineFree&id=${id}&url=https://p1.music.126.net/custom`)).status, 404)
-  routeSteps.done()
-})
-
-test('Online Free recommended collections and their songs share one anonymous NetEase id space', async (t) => {
-  registerOnlineSources()
-  const call = rig()
-  const playlistId = '987654321'
-  const routeSteps = scripted([
-    netease('/personalized', { limit: '30' }, {
-      code: 200,
-      result: [
-        { id: 111, name: '推荐一', coverUrl: 'https://p1.music.126.net/cover', trackCount: 2, playCount: 99 },
-        { id: 222, name: '   ', trackCount: 1 },
-        { id: -1, name: '无效' },
-      ],
-    }),
-    netease('/api/playlist/detail', { id: playlistId, limit: '100', offset: '0' }, {
-      code: 200,
-      result: { id: 987654321, name: '推荐一', trackCount: 2, tracks: [track, { ...track, id: 19, name: 'Second' }] },
-    }),
-  ])
-  t.mock.method(globalThis, 'fetch', routeSteps.fetchFn)
-
-  const discover = expectStatus(await call('/online/discover?provider=onlineFree'), 200)
-  assert.deepEqual(discover, {
-    ok: true, provider: anonymous, songs: [],
-    playlists: [{ provider: anonymous, id: '111', name: '推荐一', coverUrl: '', trackCount: 2, playCount: 99 }],
-  })
-
-  const songs = expectStatus(await call(`/online/playlist-songs?provider=onlineFree&id=${playlistId}&limit=100&offset=0`), 200)
-  assert.deepEqual([songs.name, songs.trackCount, songs.hasMore], ['推荐一', 2, false])
-  assert.deepEqual(songs.songs.map((row) => [row.provider, row.id, row.title]), [
-    [anonymous, id, track.name], [anonymous, '19', 'Second'],
-  ])
   routeSteps.done()
 })
 

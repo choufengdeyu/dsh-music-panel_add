@@ -566,7 +566,7 @@ assert.ok(textOf(onlineSearch).includes('Online Song'), 'online song search rend
 
 // Online Free is a separate search source, not an extra signed-out account.
 {
-  const onlineFree = { requiresAccount: false, loginMethods: [], capabilities: { search: true, playback: true, lyrics: true, recommendations: true, playlistSongs: true } }
+  const onlineFree = { requiresAccount: false, loginMethods: [], capabilities: { search: true, playback: true, lyrics: true } }
   const netease = { loginMethods: ['qr'], capabilities: { loginQr: true } }
   internals.p3SwitchSource('local')
   internals.onlineStore.set({ providers: { netease }, providersPhase: 'ready' })
@@ -589,7 +589,7 @@ assert.ok(textOf(onlineSearch).includes('Online Song'), 'online song search rend
   assert.equal(closed, true)
   assert.equal(internals.p3BrowseStore.get().source, 'onlineFree')
   assert.equal(internals.p3RouteStore.get().page, 'songs')
-  assert.deepEqual(internals.p3Tabs('onlineFree'), ['songs', 'discover', 'recent'])
+  assert.deepEqual(internals.p3Tabs('onlineFree'), ['songs', 'recent'])
   assert.ok(textOf(panel()).includes('网易云热歌榜'))
 
   internals.p3RouteStore.set({ page: 'search', query: 'Guest' })
